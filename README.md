@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.1.0（修复图片/表格 .typz 往返 + 按 Word 截图复刻开始页 / 开始选项卡 / 文件页面）**。
+界面不向普通用户暴露源码。**当前版本：v0.1.1（紧急修复主界面三栏布局塌陷、Ribbon 竖排、字体校验与编译状态矛盾；窗口回退原生标题栏）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,19 @@
 
 ---
 
-## 1. v0.1.0 范围（新增）
+## 1. v0.1.1 紧急修复范围（当前）
+
+只修回归与架构隐患，不新增功能；已打标签 `v0.1.0` 保持不变，新标签 `v0.1.1`。
+
+- **主工作区三栏恢复**：编辑视图不再渲染空的 `<main class="main">`（v0.1.0 中它与 `.editor-mount` 平分宽度，导致编辑器被推到右半边且画布被挤没）；`editor-mount` 固定 `flex:1 1 0; width:0; height:100%` 占满剩余空间；导航列 / 画布列 / 右侧预览列均补 `min-width:0; min-height:0` 与独立滚动；右侧面板可关闭且不覆盖 Ribbon。
+- **Ribbon 与标签行**：`.w-tab` / `.w-tab-row` 水平不换行、`white-space:nowrap`、`flex:0 0 auto`，标签行可横向滚动；Ribbon 分组 `flex:0 0 auto` 且整体横向滚动，不再逐字竖排。
+- **样式去污染**：删除 `global.css` 中重复的 `.word-titlebar`、`.nav-panel*` 与旧 `.ribbon-*` 规则，移除宽泛选择器 `.app-body > .main`；开始页不再叠加双份内边距。
+- **标题栏**：`decorations:false` 自定义标题栏在 capabilities 不足时拖拽/窗口按钮不可靠，本轮回退原生 `decorations:true`；应用内 Word 风格顶栏保留快速访问/搜索/账户/帮助，隐藏自定义窗口控制按钮；原生关闭仍由 Rust `CloseRequested` 拦截走「保存 / 不保存 / 取消」。补充 `core:window:allow-set-title` 权限。
+- **字体规范化**：新增 `src/services/fonts.ts` 与 Rust `commands/fonts.rs` 同一套规则：系统字体枚举改为 Typst `FontBook` 真实字体族；加载/保存设置时校验 `defaultFont`，不存在的旧值（如 `Noto Serif CJK SC`）回退 `DengXian` 并写回；新建文档默认 `DengXian`，回退链 `DengXian -> SimSun -> Noto Serif CJK SC`（本机仅装 `Noto Serif SC` 时映射为后者）；preamble 中不存在的字体在传给 Typst 前清理，不再生成 `unknown font family`；字体下拉只列真实安装字体，选择不存在字体时提示并保持原字体。
+- **编译状态**：Rust `CompileResult` 拆分 `errors` / `warnings`；只有无 error 才显示「✓ 成功」，有警告显示「✓ 成功（N 条警告）」并单独列出，有错误显示「✕ 失败」并保留上次成功预览。
+- **回归与纪律**：`verify-core.mjs` 14/14（新增字体规范化、布局结构约束断言）；Rust 单测 9/9（新增未知首选字体清理测试）；移除未使用的 `winreg` 依赖；技术债记录见 [`docs/tech-debt.md`](docs/tech-debt.md)。
+
+## 2. v0.1.0 范围（上一版，Word 界面复刻 + 往返修复）
 
 界面参考 Word 截图与 Fluent 规范；所有参考项目与许可证见 [`NOTICE.md`](NOTICE.md)。
 
@@ -34,10 +46,10 @@
   另存为、导出 PDF、导出图片（SVG）、打印、关闭均衔接既有生命周期。
 - **P1 导航与状态栏**：导航面板按 Word 截图补齐「导航」标题、搜索框、标题/页面/结果标签与大纲空状态提示；
   状态栏改为字数/语言/专注/视图图标/缩放滑块/百分比。
-- 窗口改为无系统装饰的 Word 式单标题栏（快速访问工具栏 + 居中搜索 + 账户/帮助 + 窗口控制），
-  拖动区域支持 `data-tauri-drag-region`，关闭按钮仍走暂存草稿询问。
+- v0.1.0 的无系统装饰单标题栏（`decorations:false`）已在 v0.1.1 回退为原生 `decorations:true`，
+  以保证窗口拖拽/最大化/关闭层级稳定；后续恢复自定义标题栏前需先补齐 Tauri window 权限并人工验证拖拽与关闭生命周期（见 `docs/tech-debt.md`）。
 
-## 2. v0.0.4 范围
+## 2.1 v0.0.4 范围
 
 功能对标 Word 的官方参考来源与 TypDoc 实现位置见 [`docs/word-reference.md`](docs/word-reference.md)。
 
@@ -124,27 +136,27 @@ cd C:\typdoc && npm run tauri build
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.0）
+## 6. 构建与验收命令结果（v0.1.1）
 
 | 命令 | 结果 |
 |---|---|
 | `npm run build` | PASS（tsc + vite build） |
-| `node scripts/verify-core.mjs` | PASS，12/12（修订差分、序列化、preamble 联动、表格往返、外部表格 verbatim、图片往返与水合、3×3 表格、查找匹配、快照 diff、插件贡献点） |
+| `node scripts/verify-core.mjs` | PASS，14/14（修订差分、序列化、preamble 联动、表格/图片往返、外部表格 verbatim、查找匹配、快照 diff、插件贡献点、字体规范化、布局结构约束） |
 | `cd src-tauri && cargo check` | PASS，零错误零警告 |
 | `cd src-tauri && cargo build` | PASS |
-| `cd src-tauri && cargo test` | PASS，6/6（真实 Typst 离线中文编译、中文表格 SVG、图片+3×3 表格往返编译、`read_image_asset` 路径防护、.typz 往返、默认字体回归） |
+| `cd src-tauri && cargo test` | PASS，9/9（真实 Typst 离线中文编译、中文表格 SVG、图片+3×3 表格往返编译、未知首选字体清理、字体回退、`read_image_asset` 路径防护、.typz 往返、默认字体回归） |
 | `npm run tauri build` | PASS，NSIS + MSI 双包 |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.0"`、
-`decorations = false`（Word 式单标题栏）、`bundle.targets = ["nsis", "msi"]`。
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.1"`、
+`decorations = true`（原生标题栏，v0.1.1 回退）、`bundle.targets = ["nsis", "msi"]`。
 输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
 
 | 产物 | 路径 |
 |---|---|
 | 免安装调试版 | `C:\typdoc-target\debug\typdoc.exe` |
 | 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` |
-| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.0_x64-setup.exe` |
-| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.0_x64_en-US.msi` |
+| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.1_x64-setup.exe` |
+| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.1_x64_en-US.msi` |
 
 ---
 
@@ -191,7 +203,7 @@ C:\typdoc\
 
 ## 9. 人工验收步骤（建议顺序）
 
-1. **安装**：运行 `TypDoc_0.1.0_x64-setup.exe`（或 MSI），启动后确认标题 `TypDoc`、开始页无崩。
+1. **安装**：运行 `TypDoc_0.1.1_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
 2. **测试 4 回归**：选项 → 常规 → 「新建文档默认中文字体」等线改宋体 → 点「确定」→
    检查标签不竖排、无横向滚动条 → 关闭重开 → 新建空白文档 → 确认生成源码含 `"SimSun"` 且页面不崩。
 3. **主题与防闪烁**：切深色 / 经典蓝 / 跟随系统，改 Windows 深色模式验证实时响应；关闭重开确认不闪浅色。
@@ -228,3 +240,12 @@ C:\typdoc\
 19. **开始页布局**：核对左侧 72px 窄导航（开始/新建/打开/账户/选项）、「⌄ 新建 + 更多模板 →」、空白文档卡片、胶囊标签、搜索框与文件行；切四主题确认适配。
 20. **开始选项卡分组顺序**：核对「文件 开始 插入 绘图 设计 布局 引用 邮件 审阅 视图 帮助」（无第三方加载项），开始页分组为「剪贴板 / 字体 / 段落 / 样式 / 编辑 / 批注与模式」；点击样式库正文/标题 1/标题 2，移动光标确认高亮跟随；导航面板与状态栏缩放滑块可用。
 21. **文件页面（Backstage）**：点「文件」→ 核对左侧栏顺序与返回箭头；点「信息」查看位置/大小/页数/字数/修改时间与保护/检查/管理占位；点「另存为 / 导出 PDF / 打印 / 关闭」确认入口衔接且返回箭头可回编辑界面。
+
+### v0.1.1 紧急修复回归（重点，布局与字体）
+
+22. **主工作区三栏**：新建空白文档 → 立即确认左侧导航、中间白色纸张画布、右侧预览三栏同时可见；画布可点击输入中文、可滚动；点击右侧栏关闭按钮后画布自动变宽且不覆盖 Ribbon；把窗口缩到最小宽度再最大化，布局不塌、不出现空白左半屏。
+23. **Ribbon 标签**：核对「文件 开始 插入 绘图 设计 布局 引用 邮件 审阅 视图 帮助」水平单行显示，不换行、不竖排；窗口变窄时标签行可横向滚动，开始选项卡分组顺序不变。
+24. **字体默认值与回退**：启动后新建文档 → Ribbon 字体下拉与状态栏应显示 `DengXian`，预览无 `unknown font family` 警告；若历史设置里有 `Noto Serif CJK SC`，重启后应自动回退 `DengXian`；选项页字体下拉只出现本机真实字体；尝试选择不存在的字体应有提示且不改当前字体。
+25. **编译状态语义**：正常文档预览显示「✓ 成功」且无警告；故意输入非法 Typst 语法（如 `#let` 不完整）→ 显示「✕ 失败」并保留上次成功预览；仅有警告时显示「✓ 成功（N 条警告）」并单独列警告，不出现「成功 + 错误」矛盾。
+26. **原生标题栏与关闭询问**：使用系统标题栏最小化/最大化/关闭均正常；编辑未保存草稿后点原生关闭按钮仍弹「保存 / 不保存 / 取消」，取消后窗口保留且内容不丢。
+27. **文件生命周期复核**：新建标题「未命名 N - TypDoc」；默认 `.typz`；选项改默认字体 →「应用到当前文档」后当前画布与预览同步；选区分字号/样式与状态栏同步；审阅模式可打字并接受/拒绝；查看模式只读；图片与 3×3 表格保存 `.typz` 重开仍正常。

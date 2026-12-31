@@ -2,6 +2,22 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.1 (2026-12-31)
+
+紧急修复 v0.1.0 引入的主界面布局塌陷、Ribbon 竖排与字体/编译状态矛盾，并收敛架构隐患；不新增功能，保留 `v0.1.0` 标签。
+
+### Fixed
+- **主工作区三栏恢复**：编辑视图不再渲染空的 `<main class="main">`（它与 `.editor-mount` 平分宽度导致编辑器偏到右半边、画布被挤没）；`.editor-mount` 固定 `flex:1 1 0; width:0; height:100%`；`.canvas-column` `flex:1 1 0` + `min-width:0; min-height:0`；`.side-panel` 固定列宽可折叠；导航/画布/预览各自内部滚动。
+- **Ribbon 标签竖排**：`.w-tab` 补 `white-space:nowrap; flex:0 0 auto`，`.w-tab-row` `flex-wrap:nowrap` 且可横向滚动；Ribbon 分组 `flex:0 0 auto`、内部不压缩。
+- **字体传递链**：新增 `src/services/fonts.ts` 与 Rust `commands/fonts.rs` 字体规范化；`list_system_fonts` 改为 Typst `FontBook` 真实字体族；`load_settings`/`save_settings` 校验 `defaultFont`，不存在的旧值回退 `DengXian` 并写回；`preambleFromSettings`/`applySettingsToPreamble`/`sanitizePreambleFonts` 与 Rust `default_typst_source` 只输出真实安装字体，回退链 `DengXian -> SimSun -> Noto Serif CJK SC`（本机可映射 `Noto Serif SC`）；字体下拉只列真实字体，选中不存在字体时提示并保持原字体。
+- **编译状态矛盾**：`CompileResult` 新增 `errors` / `warnings`；`compile_preview` 仅在无 error 时 `ok=true`；前端只有无 error 才显示「✓ 成功」，有警告显示「✓ 成功（N 条警告）」并单独列出，有错误显示「✕ 失败」且保留上次成功预览；预览面板中文 SVG 正常。
+- **标题栏稳定性**：`tauri.conf.json` 回退 `decorations: true` 原生标题栏；`WordTitleBar` 移除自定义窗口控制与 `data-tauri-drag-region`；原生关闭仍由 Rust `CloseRequested` 拦截并走「保存 / 不保存 / 取消」；capabilities 补 `core:window:allow-set-title`。
+- **样式去污染**：删除 `global.css` 中重复的 `.word-titlebar`、`.nav-panel*` 与旧 `.ribbon-*` 规则，移除宽泛选择器 `.app-body > .main`；开始页不再叠加双份内边距。
+
+### Changed
+- 版本统一为 `0.1.1`；移除未使用的 `winreg` 依赖（`cargo check` 零警告）。
+- 新增 `docs/tech-debt.md`；`verify-core.mjs` 14/14（新增字体规范化与布局结构约束断言）；`cargo test` 9/9（新增未知首选字体清理回归）。
+
 ## 0.1.0 (2026-12-31)
 
 修复图片/表格 `.typz` 往返阻塞缺陷，并按用户提供的 6 张 Word 截图复刻开始页、开始选项卡与文件页面。
