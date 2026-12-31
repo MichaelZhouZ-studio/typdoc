@@ -1,0 +1,83 @@
+# Business Source License 1.1（占位文本 / Placeholder）
+
+> 本文件为 TypDoc v0.0.1 的许可证占位文本。方括号 `[...]` 为待权利人确认的参数，
+> 正式对外发布前须填写完整参数，并由权利人/法务复核「保留署名条款」的表达。
+> **Source Available, not OSI Open Source**（Business Source License 1.1 不是开源许可证）。
+> Business Source License 与 BSL 1.1 文本版权归 MariaDB 所有，此处按其许可规则引用。
+
+## Parameters
+
+- **Licensor:** `[TypDoc 权利人名称 / 待填写]`
+- **Licensed Work:** TypDoc（仓库名 `typdoc`，当前版本 v0.0.1），包括其源码、构建脚本与随附文档
+- **Additional Use Grant:** `[待填写；例如：允许个人与非商业用途的生产使用 / None]`
+- **Change Date:** `[待填写；例如：v0.0.1 首次公开发布日起第 4 周年，或具体日期]`
+- **Change License:** `[待填写；须为 GPL-2.0-or-later 或与其兼容的开源许可证，例如 Apache-2.0]`
+
+## Terms
+
+The Licensor hereby grants you the right to copy, modify, create derivative works,
+redistribute, and make non-production use of the Licensed Work. The Licensor may make
+an Additional Use Grant, above, permitting limited production use.
+
+Effective on the Change Date, or the fourth anniversary of the first publicly available
+distribution of a specific version of the Licensed Work under this License, whichever
+comes first, the Licensor hereby grants you rights under the terms of the Change License,
+and the rights granted in the paragraph above terminate.
+
+If your use of the Licensed Work does not comply with the requirements currently in effect
+as described in this License, you must purchase a commercial license from the Licensor,
+its affiliated entities, or authorized resellers, or you must refrain from using the Licensed Work.
+
+All copies of the original and modified Licensed Work, and derivative works of the Licensed
+Work, are subject to this License. This License applies separately for each version of the
+Licensed Work and the Change Date may vary for each version of the Licensed Work released by Licensor.
+
+You must conspicuously display this License on each original or modified copy of the Licensed Work.
+If you receive the Licensed Work in original or modified form from a third party, the terms and
+conditions set forth in this License apply to your use of that work.
+
+Any use of the Licensed Work in violation of this License will automatically terminate your rights
+under this License for the current and all other versions of the Licensed Work.
+
+This License does not grant you any right in any trademark or logo of Licensor or its affiliates
+(provided that you may use a trademark or logo of Licensor as expressly required by this License).
+
+TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSED WORK IS PROVIDED ON AN "AS IS" BASIS.
+LICENSOR HEREBY DISCLAIMS ALL WARRANTIES AND CONDITIONS, EXPRESS OR IMPLIED, INCLUDING
+(WITHOUT LIMITATION) WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+NON-INFRINGEMENT, AND TITLE.
+
+## Covenants of Licensor
+
+In consideration of the right to use this License's text and the "Business Source License"
+name and trademark, Licensor covenants to MariaDB, and to all other recipients of the licensed
+work to be provided by Licensor:
+
+To specify as the Change License the GPL Version 2.0 or any later version, or a license that is
+compatible with GPL Version 2.0 or a later version, where "compatible" means that software
+provided under the Change License can be included in a program with software provided under
+GPL Version 2.0 or a later version. Licensor may specify additional Change Licenses without limitation.
+
+To either: (a) specify an additional grant of rights to use that does not impose any additional
+restriction on the right granted in this License, as the Additional Use Grant; or (b) insert the
+text "None" to specify a Change Date. Not to modify this License in any other way.
+
+## Notice
+
+The Business Source License (this document, or the "License") is not an Open Source license.
+However, the Licensed Work will eventually be made available under an Open Source License,
+as stated in this License.
+
+---
+
+## 保留署名条款（占位 / Attribution Retention Clause — Placeholder）
+
+> 以下为独立补充声明的占位，不属于 BSL 1.1 文本本身；正式发布前请确认其与
+> BSL 1.1「Not to modify this License in any other way」契约的相容写法。
+
+1. 任何复制、修改、衍生或再分发的 TypDoc 副本，均须保留本 `LICENSE`、`NOTICE.md`
+   以及源码文件头中的版权与署名声明，不得移除或更改作者署名 `Z` 与项目名称 `TypDoc`。
+2. 基于 TypDoc 发布的衍生作品，应在其「关于」界面或随附文档中显著注明
+   「基于 TypDoc（© Z）」，并保留指向原始项目的来源说明。
+3. 未经许可，不得使用 TypDoc 的名称、标识或徽标为衍生产品背书或宣传。
+4. TypDoc 不打包任何商业字体文件，仅通过系统字体名引用；字体授权由用户自行确认。

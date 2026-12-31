@@ -1,0 +1,268 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use chrono::Datelike;
+use typst::diag::{FileError, FileResult, SourceResult, Warned};
+use typst::foundations::{Bytes, Datetime};
+use typst::layout::{Abs, PagedDocument};
+use typst::syntax::{FileId, Source, VirtualPath};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::World;
+use typst_kit::fonts::{FontSlot, FontSearcher};
+use typst_pdf::PdfOptions;
+
+use crate::models::{CompileResult, ExportResult};
+
+const POINTLESS_SIZE_SPEC: &str = "@preview/pointless-size:0.1.3";
+const VENDORED_LIB: &str = include_str!("../../resources/pointless-size/src/lib.typ");
+const VENDORED_ZIHAO: &str = include_str!("../../resources/pointless-size/src/zihao.typ");
+const VENDORED_TOML: &str = include_str!("../../resources/pointless-size/typst.toml");
+
+struct CachedFonts {
+    book: LazyHash<FontBook>,
+    slots: Vec<FontSlot>,
+}
+
+static FONTS: OnceLock<CachedFonts> = OnceLock::new();
+
+fn cached_fonts() -> &'static CachedFonts {
+    FONTS.get_or_init(|| {
+        let fonts = FontSearcher::new().include_system_fonts(true).search();
+        CachedFonts {
+            book: LazyHash::new(fonts.book),
+            slots: fonts.fonts,
+        }
+    })
+}
+
+struct TypstWorld {
+    library: LazyHash<typst::Library>,
+    book: LazyHash<FontBook>,
+    fonts: &'static [FontSlot],
+    main: FileId,
+    source: Source,
+    assets_dir: Option<PathBuf>,
+    today: Datetime,
+}
+
+impl TypstWorld {
+    fn new(source_text: String, assets_dir: Option<PathBuf>) -> Self {
+        let fonts = cached_fonts();
+        let main = FileId::new(None, VirtualPath::new("/main.typ"));
+        let now = chrono::Local::now();
+        let today = Datetime::from_ymd(now.year(), now.month() as u8, now.day() as u8)
+            .unwrap_or_else(|| Datetime::from_ymd(2026, 1, 1).unwrap());
+        Self {
+            library: LazyHash::new(typst::Library::default()),
+            book: fonts.book.clone(),
+            fonts: &cached_fonts().slots,
+            main,
+            source: Source::new(main, source_text),
+            assets_dir,
+            today,
+        }
+    }
+
+    fn vendored_text(id: FileId) -> Option<&'static str> {
+        let pkg = id.package()?;
+        if pkg.to_string() != POINTLESS_SIZE_SPEC {
+            return None;
+        }
+        // Windows 上 as_rooted_path() 使用反斜杠，统一转成 POSIX 形式再匹配。
+        let key = id.vpath().as_rooted_path().to_string_lossy().replace('\\', "/");
+        match key.as_str() {
+            "/src/lib.typ" => Some(VENDORED_LIB),
+            "/src/zihao.typ" => Some(VENDORED_ZIHAO),
+            "/typst.toml" => Some(VENDORED_TOML),
+            _ => None,
+        }
+    }
+
+    fn resolve_asset(&self, id: FileId) -> FileResult<PathBuf> {
+        let key = id.vpath().as_rooted_path().to_string_lossy().replace('\\', "/");
+        let rel = key.trim_start_matches('/');
+        let dir = self
+            .assets_dir
+            .as_deref()
+            .ok_or_else(|| FileError::NotFound(PathBuf::from(rel)))?;
+        let path = dir.join(rel);
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(FileError::NotFound(PathBuf::from(rel)))
+        }
+    }
+}
+
+impl World for TypstWorld {
+    fn library(&self) -> &LazyHash<typst::Library> {
+        &self.library
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        &self.book
+    }
+
+    fn main(&self) -> FileId {
+        self.main
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.main {
+            return Ok(self.source.clone());
+        }
+        if let Some(text) = Self::vendored_text(id) {
+            return Ok(Source::new(id, text.to_string()));
+        }
+        let path = self.resolve_asset(id)?;
+        let text = fs::read_to_string(&path).map_err(|e| FileError::from_io(e, &path))?;
+        Ok(Source::new(id, text))
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        if let Some(text) = Self::vendored_text(id) {
+            return Ok(Bytes::new(text.as_bytes().to_vec()));
+        }
+        let path = self.resolve_asset(id)?;
+        let data = fs::read(&path).map_err(|e| FileError::from_io(e, &path))?;
+        Ok(Bytes::new(data))
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.fonts.get(index).and_then(|slot| slot.get())
+    }
+
+    fn today(&self, _offset: Option<i64>) -> Option<Datetime> {
+        Some(self.today)
+    }
+}
+
+fn compile_document(
+    source: String,
+    assets_dir: Option<PathBuf>,
+) -> (Option<PagedDocument>, Vec<String>) {
+    let world = TypstWorld::new(source, assets_dir);
+    let Warned { output, warnings } = typst::compile::<PagedDocument>(&world);
+    let mut diagnostics: Vec<String> = warnings.iter().map(|w| w.message.to_string()).collect();
+    match output {
+        Ok(doc) => (Some(doc), diagnostics),
+        Err(errors) => {
+            diagnostics.extend(errors.iter().map(|e| e.message.to_string()));
+            (None, diagnostics)
+        }
+    }
+}
+
+fn dir_from_option(assets_dir: Option<String>) -> Option<PathBuf> {
+    assets_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| PathBuf::from(s.trim()))
+}
+
+/// 真实 Typst 编译：模型序列化后的 .typ -> SVG 合并预览 + 诊断。
+#[tauri::command]
+pub fn compile_preview(
+    source: String,
+    assets_dir: Option<String>,
+) -> Result<CompileResult, String> {
+    let (doc, diagnostics) = compile_document(source, dir_from_option(assets_dir));
+    match doc {
+        Some(document) => {
+            let page_count = document.pages.len();
+            let svg = typst_svg::svg_merged(&document, Abs::pt(12.0));
+            Ok(CompileResult {
+                ok: true,
+                svg: Some(svg),
+                diagnostics,
+                page_count,
+            })
+        }
+        None => Ok(CompileResult {
+            ok: false,
+            svg: None,
+            diagnostics,
+            page_count: 0,
+        }),
+    }
+}
+
+fn source_result_bytes(result: SourceResult<Vec<u8>>) -> Result<Vec<u8>, String> {
+    match result {
+        Ok(bytes) => Ok(bytes),
+        Err(errors) => Err(errors
+            .iter()
+            .map(|e| e.message.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")),
+    }
+}
+
+/// 真实 Typst 编译并导出 PDF 到指定路径。
+#[tauri::command]
+pub fn export_pdf(
+    source: String,
+    target_path: String,
+    assets_dir: Option<String>,
+) -> Result<ExportResult, String> {
+    let (doc, _diagnostics) = compile_document(source, dir_from_option(assets_dir));
+    let document = doc.ok_or_else(|| "Typst 编译失败，无法导出 PDF（请查看预览诊断）".to_string())?;
+    let bytes = source_result_bytes(typst_pdf::pdf(&document, &PdfOptions::default()))?;
+    let path = Path::new(&target_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败: {e}"))?;
+    }
+    fs::write(path, &bytes).map_err(|e| format!("写入 PDF 失败: {e}"))?;
+    Ok(ExportResult {
+        path: path.to_string_lossy().into_owned(),
+        bytes: bytes.len(),
+    })
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn open_in_shell(path: String) -> Result<(), String> {
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", &path])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打开失败: {e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub fn open_in_shell(_path: String) -> Result<(), String> {
+    Ok(())
+}
+
+/// 保留 v0.0.1 冒烟入口以兼容既有调用。
+#[tauri::command]
+pub fn typst_compile_smoke(source: String) -> Result<String, String> {
+    if source.trim().is_empty() {
+        return Err("Typst 源码为空".into());
+    }
+    let result = serde_json::json!({
+        "ok": true,
+        "bytes": source.len(),
+        "hasChineseDefaults": source.contains("pointless-size") && source.contains("zh("),
+        "stage": "v0.0.3-real-typst-compiler",
+    });
+    Ok(result.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Settings;
+
+    #[test]
+    fn real_typst_compiles_chinese_defaults_offline() {
+        let source = crate::commands::settings::default_typst_source("测试文档", &Settings::default());
+        let (doc, diagnostics) = compile_document(source, None);
+        assert!(doc.is_some(), "Typst 编译失败: {:?}", diagnostics);
+        let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
+        assert!(svg.contains("<svg"), "未生成 SVG 预览");
+        assert!(svg.contains("path") || svg.contains("text"), "SVG 内容为空");
+    }
+}

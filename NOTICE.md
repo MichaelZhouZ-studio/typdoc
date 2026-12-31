@@ -1,0 +1,45 @@
+# NOTICE — 参考来源与许可证说明（TypDoc v0.0.3）
+
+本项目在开发 v0.0.1–v0.0.3 时阅读了下列公开项目的架构、交互与设计思路，并在此基础上**独立实现**。
+未复制任何 GPL 等限制性代码，也未打包任何商业字体文件（仅按字体名引用系统字体）。
+各参考项目的许可证以各自仓库当前 `LICENSE` 文件为准；下表为开发时核对结果，
+其中标注「未确认」的项目请在后续版本引入其具体代码或资产前再次核实。
+
+| 参考来源 | 核对许可证 | 参考范围（仅思路，未复制代码） |
+|---|---|---|
+| `ortic/typst-wysiwyg` | MIT | 结构化文档模型思路、Word 式 Ribbon、非建模内容原样保留策略 |
+| `Explosion-Scratch/typst-wysiwyg` | 未确认（仓库页与 `main/LICENSE` 均返回 404） | 增量渲染、Tinymist LSP、页面缩略图/大纲设计参考 |
+| `mwb0350/marklight` | Apache-2.0 | Tauri 2 + TipTap 分层架构、`assets/` 目录管理 |
+| `hrkkk/MoJian` | 未确认（仓库页与 `main/master/LICENSE` 均返回 404） | Tauri 2 + TipTap 桌面编辑器工程结构 |
+| `Web3dGuy/tauri-theme` | MIT | CSS 自定义属性语义 token 结构、渲染前应用主题避免闪烁 |
+| `@raazkhnl/rk-editor-ui` | MIT（npm 包元数据核对） | Word 风格 UI chrome、light/dark/auto 三态切换 |
+| `CasualOffice/opencalc` | Apache-2.0 | 浅/深色设计 token 组织方式 |
+| Typesetter `.typz` 格式规范 | 规范说明 | ZIP 容器：根目录 `typst.toml` + `main.typ` + 资源目录，可选 sidecar 状态文件 |
+| `MichaelZhouZ-studio/Typst-Writing-zh_cn` | MIT | 中文排版默认配置（CJK 字体、首行缩进、A4 边距）与编译/预检流程参考 |
+| `pointless-size` Typst 宏包 | MIT | 中文字号号数映射（`zh()` / `zihao()`），默认五号 `zh(5)` = 10.5pt |
+
+## 第三方运行依赖（主要）
+
+- Tauri 2 / `tauri-plugin-dialog`：Apache-2.0 或 MIT（双许可）
+- React / React DOM：MIT
+- TipTap / ProseMirror（`@tiptap/core`、`@tiptap/pm`、`@tiptap/starter-kit` 及扩展）：MIT
+- Rust crates：`typst` / `typst-pdf` / `typst-svg` / `typst-kit` 0.13.1（Apache-2.0）、
+  `serde` / `serde_json`（MIT 或 Apache-2.0）、`zip`（MIT 或 Apache-2.0）、
+  `winreg`（MIT 或 Apache-2.0）、`chrono`（MIT 或 Apache-2.0）、`comemo`（MIT 或 Apache-2.0）、`base64`（MIT/Apache-2.0）
+- Vendored 宏包：`src-tauri/resources/pointless-size/` 为 `@preview/pointless-size:0.1.3`
+  的 MIT 许可源码（用于离线编译，含原 `LICENSE`），未打包任何字体文件。
+- 界面图标与自绘 SVG：本项目自行绘制，不使用微软 Word 商标或专有图标资源。
+
+完整依赖及版本见 `package-lock.json` 与 `src-tauri/Cargo.lock`。
+
+## 字体与商标
+
+- TypDoc 不包含、不分发任何字体文件；默认配置仅引用系统字体名 `DengXian`（等线），
+  回退链为 `SimSun`、`Noto Serif CJK SC`。字体是否可商用由用户按本机授权自行确认。
+- 「TypDoc」名称与图标归属本项目权利人，详见 `LICENSE` 中的保留署名条款占位。
+
+## 许可证总述
+
+本项目源码采用 `LICENSE` 所载 **Business Source License 1.1 + 保留署名条款（占位）**，
+属于 **Source Available, not OSI Open Source**。正式发布前须填写 `LICENSE` 中的
+Licensor / Additional Use Grant / Change Date / Change License 参数并完成法务复核。

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TypDoc</title>
+    <script>
+      // 在 React 渲染前应用已保存主题或系统主题，避免启动闪烁。
+      (function () {
+        try {
+          var raw = localStorage.getItem('typdoc.settings.v1');
+          // 桌面态权威配置在 %APPDATA%\\com.typdoc.app\\settings.json，
+          // 这里读取由 App 同步回来的一份主题缓存；无缓存时按系统主题预应用，避免闪烁。
+          var mode = raw ? JSON.parse(raw).theme || 'auto' : 'auto';
+          var resolved =
+            mode === 'auto'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : mode;
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.dataset.themeMode = mode;
+        } catch (e) {
+          var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.themeMode = 'auto';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

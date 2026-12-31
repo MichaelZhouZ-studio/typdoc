@@ -1,0 +1,30 @@
+# Dependencies / build outputs
+node_modules/
+dist/
+src-tauri/target/
+target/
+*.exe
+*.msi
+*.nsis
+*.appimage
+*.deb
+*.rpm
+*.dmg
+
+# Cargo / Tauri generated
+src-tauri/gen/
+
+# Local machine config, caches and logs
+*.local
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
+.env.*
+
+# Keep lockfiles for reproducible builds:
+# !package-lock.json
+# !src-tauri/Cargo.lock

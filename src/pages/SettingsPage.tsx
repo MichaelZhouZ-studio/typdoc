@@ -1,0 +1,338 @@
+import { useEffect, useState } from 'react';
+import { zhCN } from '../i18n/zh-CN';
+import {
+  APP_VERSION,
+  DEFAULT_SETTINGS,
+  formatZihaoLabel,
+  LICENSE_NAME,
+  ZIHAO_OPTIONS,
+} from '../services/defaults';
+import type { Settings } from '../services/types';
+import { THEME_OPTIONS } from '../theme/themes';
+
+type Category = 'general' | 'display' | 'save' | 'language' | 'advanced' | 'about';
+
+interface SettingsPageProps {
+  settings: Settings;
+  fonts: string[];
+  onChange: (patch: Partial<Settings>) => void;
+  onClearRecent: () => void;
+  onShowShortcuts: () => void;
+  onShowNotice: () => void;
+  onClose: () => void;
+}
+
+const CATEGORIES: { key: Category; label: string }[] = [
+  { key: 'general', label: '常规' },
+  { key: 'display', label: '显示' },
+  { key: 'save', label: '保存' },
+  { key: 'language', label: '语言' },
+  { key: 'advanced', label: '高级' },
+  { key: 'about', label: '关于' },
+];
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="word-field">
+      <div className="word-field-label">
+        {label}
+        {hint && <span className="field-hint">{hint}</span>}
+      </div>
+      <div className="word-field-control">{children}</div>
+    </div>
+  );
+}
+
+function Toggle({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: (v: boolean) => void }) {
+  return (
+    <div className="word-field">
+      <div className="word-field-label">{label}</div>
+      <div className="word-field-control">
+        <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
+      </div>
+    </div>
+  );
+}
+
+export function SettingsPage({
+  settings,
+  fonts,
+  onChange,
+  onClearRecent,
+  onShowShortcuts,
+  onShowNotice,
+  onClose,
+}: SettingsPageProps) {
+  const [category, setCategory] = useState<Category>('general');
+  const [draft, setDraft] = useState<Settings>(settings);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  const set = <K extends keyof Settings>(key: K, value: Settings[K]) =>
+    setDraft((prev) => ({ ...prev, [key]: value }));
+
+  const apply = () => onChange(draft);
+  const ok = () => {
+    apply();
+    onClose();
+  };
+
+  const fontChoices = Array.from(
+    new Set([draft.defaultFont, 'DengXian', 'SimSun', 'Noto Serif CJK SC', ...fonts]),
+  );
+
+  return (
+    <div className="options-shell">
+      <div className="options-header">
+        <h1>TypDoc 选项</h1>
+        <span className="page-subtitle">设置保存在本机应用配置目录</span>
+      </div>
+
+      <div className="options-body">
+        <nav className="options-categories" aria-label="选项分类">
+          {CATEGORIES.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              className={`options-cat${category === c.key ? ' active' : ''}`}
+              onClick={() => setCategory(c.key)}
+            >
+              {c.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="options-content">
+          {category === 'general' && (
+            <>
+              <section className="options-group">
+                <h2 className="options-group-title">外观与界面</h2>
+                <Field label={zhCN.settings.appearance} hint={zhCN.settings.appearanceHint}>
+                  <select
+                    aria-label={zhCN.settings.appearance}
+                    value={draft.theme}
+                    onChange={(e) => set('theme', e.target.value as Settings['theme'])}
+                  >
+                    {THEME_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={zhCN.settings.language}>
+                  <select value={draft.language} disabled>
+                    <option value="zh-CN">简体中文</option>
+                  </select>
+                </Field>
+              </section>
+
+              <section className="options-group">
+                <h2 className="options-group-title">新建文档默认配置</h2>
+                <Field label={zhCN.settings.defaultFont} hint={zhCN.settings.defaultFontHint}>
+                  <select
+                    aria-label={zhCN.settings.defaultFont}
+                    value={draft.defaultFont}
+                    onChange={(e) => set('defaultFont', e.target.value)}
+                  >
+                    {fontChoices.map((font) => (
+                      <option key={font} value={font}>{font}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={zhCN.settings.defaultFontSize} hint="使用 pointless-size 的 zh() 序列化">
+                  <select
+                    aria-label={zhCN.settings.defaultFontSize}
+                    value={String(draft.defaultFontSizeArg)}
+                    onChange={(e) => set('defaultFontSizeArg', Number(e.target.value))}
+                  >
+                    {ZIHAO_OPTIONS.map((o) => (
+                      <option key={o.arg} value={String(o.arg)}>
+                        {o.label}（{o.pt}pt · zh({o.arg})）
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={zhCN.settings.paper}>
+                  <select
+                    value={draft.paper}
+                    onChange={(e) => set('paper', e.target.value as Settings['paper'])}
+                  >
+                    <option value="a4">A4</option>
+                    <option value="b5">B5</option>
+                    <option value="letter">Letter</option>
+                  </select>
+                </Field>
+                <Field label={zhCN.settings.marginX}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step={0.5}
+                    value={draft.marginX}
+                    onChange={(e) => set('marginX', Number(e.target.value) || 0)}
+                  />
+                </Field>
+                <Field label={zhCN.settings.marginY}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step={0.5}
+                    value={draft.marginY}
+                    onChange={(e) => set('marginY', Number(e.target.value) || 0)}
+                  />
+                </Field>
+                <Field label="当前默认字号">{formatZihaoLabel(draft.defaultFontSizeArg)}</Field>
+              </section>
+            </>
+          )}
+
+          {category === 'display' && (
+            <section className="options-group">
+              <h2 className="options-group-title">默认显示与视图</h2>
+              <Toggle label={zhCN.settings.showNavPanel} checked={draft.showNavPanel} onToggle={(v) => set('showNavPanel', v)} />
+              <Toggle label={zhCN.settings.showRuler} checked={draft.showRuler} onToggle={(v) => set('showRuler', v)} />
+              <Toggle label={zhCN.settings.showPageList} checked={draft.showPageList} onToggle={(v) => set('showPageList', v)} />
+              <Toggle label={zhCN.settings.showStatusBar} checked={draft.showStatusBar} onToggle={(v) => set('showStatusBar', v)} />
+              <Field label={zhCN.settings.canvasZoom}>
+                <input
+                  type="number"
+                  min={50}
+                  max={200}
+                  step={10}
+                  value={draft.canvasZoom}
+                  onChange={(e) => set('canvasZoom', Number(e.target.value) || 100)}
+                />
+              </Field>
+            </section>
+          )}
+
+          {category === 'save' && (
+            <section className="options-group">
+              <h2 className="options-group-title">保存与文件</h2>
+              <Toggle label={zhCN.settings.autoSaveEnabled} checked={draft.autoSave} onToggle={(v) => set('autoSave', v)} />
+              <Field label={zhCN.settings.autoSaveInterval}>
+                <input
+                  type="number"
+                  min={10}
+                  max={3600}
+                  step={10}
+                  disabled={!draft.autoSave}
+                  value={draft.autoSaveIntervalSec}
+                  onChange={(e) => set('autoSaveIntervalSec', Number(e.target.value) || 300)}
+                />
+              </Field>
+              <Field label={zhCN.settings.recentFilesLimit}>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={draft.recentFilesLimit}
+                  onChange={(e) => set('recentFilesLimit', Number(e.target.value) || 10)}
+                />
+              </Field>
+              <Field label={zhCN.settings.typzTempDir} hint={zhCN.settings.systemTemp}>
+                <input
+                  type="text"
+                  placeholder={zhCN.settings.typzTempDirPlaceholder}
+                  value={draft.typzTempDir}
+                  onChange={(e) => set('typzTempDir', e.target.value)}
+                />
+              </Field>
+              <Toggle label={zhCN.settings.openPdfAfterExport} checked={draft.openPdfAfterExport} onToggle={(v) => set('openPdfAfterExport', v)} />
+              <Field label="最近文件记录">
+                <button type="button" className="btn" onClick={onClearRecent}>
+                  {zhCN.settings.clearRecent}
+                </button>
+              </Field>
+            </section>
+          )}
+
+          {category === 'language' && (
+            <section className="options-group">
+              <h2 className="options-group-title">语言与中文排版</h2>
+              <Field label={zhCN.settings.language} hint="底层预留 i18n 字符串结构，当前仅简体中文">
+                <select value={draft.language} disabled>
+                  <option value="zh-CN">简体中文</option>
+                </select>
+              </Field>
+              <Field label={zhCN.settings.defaultFont} hint="仅引用系统字体名，不打包商业字体">
+                <select value={draft.defaultFont} onChange={(e) => set('defaultFont', e.target.value)}>
+                  {fontChoices.map((font) => (
+                    <option key={font} value={font}>{font}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={zhCN.settings.defaultFontSize} hint="默认五号（10.5pt）">
+                <select
+                  value={String(draft.defaultFontSizeArg)}
+                  onChange={(e) => set('defaultFontSizeArg', Number(e.target.value))}
+                >
+                  {ZIHAO_OPTIONS.map((o) => (
+                    <option key={o.arg} value={String(o.arg)}>
+                      {o.label}（{o.pt}pt · zh({o.arg})）
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </section>
+          )}
+
+          {category === 'advanced' && (
+            <section className="options-group">
+              <h2 className="options-group-title">高级与帮助</h2>
+              <Field label="快捷键说明">
+                <button type="button" className="btn" onClick={onShowShortcuts}>
+                  {zhCN.settings.shortcuts}
+                </button>
+              </Field>
+              <Field label="参考来源与许可证">
+                <button type="button" className="btn" onClick={onShowNotice}>
+                  {zhCN.about.viewNotice}
+                </button>
+              </Field>
+              <Field label="恢复默认设置">
+                <button type="button" className="btn" onClick={() => setDraft({ ...DEFAULT_SETTINGS })}>
+                  恢复默认值（需点确定或应用）
+                </button>
+              </Field>
+            </section>
+          )}
+
+          {category === 'about' && (
+            <section className="options-group">
+              <h2 className="options-group-title">关于 TypDoc</h2>
+              <Field label="版本">v{APP_VERSION}</Field>
+              <Field label="许可证">{LICENSE_NAME}</Field>
+              <Field label="授权类型">Source Available, not OSI Open Source</Field>
+              <Field label="NOTICE">
+                <button type="button" className="btn" onClick={onShowNotice}>
+                  {zhCN.about.viewNotice}
+                </button>
+              </Field>
+            </section>
+          )}
+        </div>
+      </div>
+
+      <div className="options-footer">
+        <button type="button" className="btn" onClick={() => setDraft({ ...DEFAULT_SETTINGS })}>
+          恢复默认
+        </button>
+        <span className="footer-spacer" />
+        <button type="button" className="btn" onClick={onClose}>取消</button>
+        <button type="button" className="btn" onClick={apply}>应用</button>
+        <button type="button" className="btn primary" onClick={ok}>确定</button>
+      </div>
+    </div>
+  );
+}

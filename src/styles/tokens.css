@@ -1,0 +1,83 @@
+/* Word 365 结构密度与配色：语义 token，四套主题（auto 运行时解析为 light / dark）。 */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3f3f3;
+  --fg: #201f1f;
+  --muted: #616161;
+  --accent: #185abd;
+  --accent-hover: #144a9c;
+  --accent-fg: #ffffff;
+  --accent-soft: #e8f0fc;
+  --card: #ffffff;
+  --border: #d6d6d6;
+  --border-strong: #b8b8b8;
+  --hover: #ebebeb;
+  --sidebar-bg: #f2f2f2;
+  --sidebar-fg: #242424;
+  --input-bg: #ffffff;
+  --input-border: #b4b4b4;
+  --code-bg: #f7f7f7;
+  --ribbon-bg: #fafafa;
+  --titlebar-bg: #185abd;
+  --titlebar-fg: #ffffff;
+  --canvas-bg: #e6e6e6;
+  --paper-bg: #ffffff;
+  --mark-bg: #fff2a8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --fg: #e8e8e8;
+  --muted: #a0a0a0;
+  --accent: #5b9dff;
+  --accent-hover: #7ab0ff;
+  --accent-fg: #101820;
+  --accent-soft: #243851;
+  --card: #282828;
+  --border: #3d3d3d;
+  --border-strong: #555555;
+  --hover: #333333;
+  --sidebar-bg: #252525;
+  --sidebar-fg: #e2e2e2;
+  --input-bg: #1e1e1e;
+  --input-border: #555555;
+  --code-bg: #1b1b1b;
+  --ribbon-bg: #2a2a2a;
+  --titlebar-bg: #2c4f86;
+  --titlebar-fg: #ffffff;
+  --canvas-bg: #171717;
+  --paper-bg: #f8f8f8;
+  --mark-bg: #6d5c1e;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+/* 经典蓝：老版 Word 蓝色顶栏与浅蓝界面。 */
+:root[data-theme='classic-blue'] {
+  color-scheme: light;
+  --bg: #eaf1f8;
+  --fg: #1c3047;
+  --muted: #506b86;
+  --accent: #1f5ea8;
+  --accent-hover: #184d8d;
+  --accent-fg: #ffffff;
+  --accent-soft: #d7e7f9;
+  --card: #ffffff;
+  --border: #b7cde3;
+  --border-strong: #93b2d2;
+  --hover: #dbe9f8;
+  --sidebar-bg: #24527a;
+  --sidebar-fg: #f2f8ff;
+  --input-bg: #fbfdff;
+  --input-border: #a3bfdb;
+  --code-bg: #f2f8fe;
+  --ribbon-bg: #f5f9fe;
+  --titlebar-bg: #1f4e79;
+  --titlebar-fg: #ffffff;
+  --canvas-bg: #d7e5f3;
+  --paper-bg: #ffffff;
+  --mark-bg: #ffe98a;
+  --shadow: 0 1px 2px rgba(20, 60, 100, 0.1);
+}

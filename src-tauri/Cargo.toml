@@ -1,0 +1,29 @@
+[package]
+name = "typdoc"
+version = "0.0.3"
+description = "TypDoc - Typst desktop word processor"
+authors = ["Z"]
+edition = "2021"
+
+[lib]
+name = "typdoc_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate", "zstd"] }
+winreg = "0.55"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# 真实 Typst 编译器（PDF + SVG 预览），离线 vendored pointless-size 0.1.3
+typst = "=0.13.1"
+typst-pdf = "=0.13.1"
+typst-svg = "=0.13.1"
+typst-kit = { version = "=0.13.1", default-features = false, features = ["fonts"] }
+comemo = "0.4"
+base64 = "0.22"

@@ -1,0 +1,446 @@
+use std::collections::hash_map::DefaultHasher;
+use std::fs::{self, File};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::commands::settings::{
+    config_dir, default_typst_source, now_iso, read_settings, record_recent,
+};
+use crate::models::{DocumentFile, Settings};
+use crate::state::AppState;
+
+fn documents_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = match app.path().document_dir() {
+        Ok(p) => p,
+        Err(_) => config_dir(app)?.join("documents"),
+    };
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建文档目录: {e}"))?;
+    Ok(dir)
+}
+
+fn detect_format(path: &Path) -> Result<String, String> {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("typ") => Ok("typ".into()),
+        Some("typz") => Ok("typz".into()),
+        _ => Err("仅支持 .typ 与 .typz 文件".into()),
+    }
+}
+
+fn doc_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "未命名文档".into())
+}
+
+fn work_dir_for(path: &Path, settings: &Settings) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    path.to_string_lossy().hash(&mut hasher);
+    let suffix = format!("{:016x}", hasher.finish());
+    let root = if settings.typz_temp_dir.trim().is_empty() {
+        std::env::temp_dir().join("typdoc-typz")
+    } else {
+        PathBuf::from(settings.typz_temp_dir.trim())
+    };
+    root.join(format!("typdoc_{suffix}"))
+}
+
+/// 解压 .typz 到临时目录；enclosed_name() 可防止 zip-slip 路径穿越。
+fn extract_typz(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        fs::remove_dir_all(dest).map_err(|e| format!("清理临时目录失败: {e}"))?;
+    }
+    fs::create_dir_all(dest).map_err(|e| format!("创建临时目录失败: {e}"))?;
+    let file = File::open(archive_path).map_err(|e| format!("打开 .typz 失败: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("读取 ZIP 失败: {e}"))?;
+    // zip crate 已启用 deflate + zstd 特性，支持标准 ZIP 与 Zstandard 压缩方法。
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err("ZIP 包含非法路径，已拒绝解压".into());
+        };
+        let out = dest.join(rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&out).map_err(|e| format!("创建解压目录失败: {e}"))?;
+        } else {
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建解压目录失败: {e}"))?;
+            }
+            let mut dst = File::create(&out).map_err(|e| format!("写入解压文件失败: {e}"))?;
+            std::io::copy(&mut entry, &mut dst).map_err(|e| format!("解压文件失败: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_typz_skeleton(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir.join("assets")).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
+    let manifest = dir.join("typst.toml");
+    if !manifest.exists() {
+        fs::write(
+            manifest,
+            "[package]\nname = \"typdoc-document\"\nversion = \"0.1.0\"\nentrypoint = \"main.typ\"\n",
+        )
+        .map_err(|e| format!("写入 typst.toml 失败: {e}"))?;
+    }
+    let main = dir.join("main.typ");
+    if !main.exists() {
+        fs::write(&main, "").map_err(|e| format!("写入 main.typ 失败: {e}"))?;
+    }
+    Ok(())
+}
+
+fn collect_files(base: &Path, current: &Path, out: &mut Vec<(PathBuf, String)>) -> Result<(), String> {
+    for entry in fs::read_dir(current).map_err(|e| format!("遍历目录失败: {e}"))? {
+        let entry = entry.map_err(|e| format!("遍历目录失败: {e}"))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(base, &path, out)?;
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(base)
+                .map_err(|e| format!("计算相对路径失败: {e}"))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((path, rel));
+        }
+    }
+    Ok(())
+}
+
+/// 从临时目录重新打包为 .typz，保留 typst.toml、main.typ、assets/ 与 sidecar 预留文件。
+fn pack_typz(dir: &Path, target: &Path) -> Result<(), String> {
+    let mut files = Vec::new();
+    collect_files(dir, dir, &mut files)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+    }
+    let file = File::create(target).map_err(|e| format!("创建 .typz 失败: {e}"))?;
+    let mut zip = ZipWriter::new(file);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (abs, rel) in files {
+        zip.start_file(rel, options)
+            .map_err(|e| format!("写入 ZIP 条目失败: {e}"))?;
+        let mut src = File::open(&abs).map_err(|e| format!("读取待打包文件失败: {e}"))?;
+        std::io::copy(&mut src, &mut zip).map_err(|e| format!("打包文件失败: {e}"))?;
+    }
+    zip.finish().map_err(|e| format!("完成 ZIP 打包失败: {e}"))?;
+    Ok(())
+}
+
+fn open_document_at(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    path: PathBuf,
+) -> Result<DocumentFile, String> {
+    let format = detect_format(&path)?;
+    if !path.exists() {
+        return Err(format!("文件不存在：{}", path.display()));
+    }
+    let settings = read_settings(app)?;
+    let content = if format == "typ" {
+        fs::read_to_string(&path).map_err(|e| format!("读取 .typ 失败: {e}"))?
+    } else {
+        let dest = work_dir_for(&path, &settings);
+        extract_typz(&path, &dest)?;
+        state
+            .typz_work_dirs
+            .lock()
+            .map_err(|_| "内部状态锁失败".to_string())?
+            .insert(path.to_string_lossy().into_owned(), dest.clone());
+        let main = dest.join("main.typ");
+        if !main.exists() {
+            return Err(".typz 缺少根目录 main.typ".into());
+        }
+        fs::read_to_string(&main).map_err(|e| format!("读取 main.typ 失败: {e}"))?
+    };
+    let sidecar = if format == "typz" {
+        let sidecar_path = work_dir_for(&path, &settings).join("state.json");
+        if sidecar_path.exists() {
+            fs::read_to_string(&sidecar_path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let assets_dir = if format == "typz" {
+        Some(work_dir_for(&path, &settings).to_string_lossy().into_owned())
+    } else {
+        path.parent().map(|p| p.to_string_lossy().into_owned())
+    };
+    Ok(DocumentFile {
+        name: doc_name(&path),
+        path: path.to_string_lossy().into_owned(),
+        format,
+        content,
+        modified_at: now_iso(),
+        sidecar,
+        assets_dir,
+    })
+}
+
+fn save_document_at(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    doc: DocumentFile,
+) -> Result<DocumentFile, String> {
+    let path = PathBuf::from(&doc.path);
+    let format = detect_format(&path)?;
+    let settings = read_settings(app)?;
+    if format == "typ" {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+        }
+        fs::write(&path, &doc.content).map_err(|e| format!("保存 .typ 失败: {e}"))?;
+    } else {
+        let key = path.to_string_lossy().into_owned();
+        let existing = state
+            .typz_work_dirs
+            .lock()
+            .map_err(|_| "内部状态锁失败".to_string())?
+            .get(&key)
+            .cloned();
+        let dest = match existing {
+            Some(d) if d.exists() => d,
+            _ => {
+                let d = work_dir_for(&path, &settings);
+                if path.exists() {
+                    extract_typz(&path, &d)?;
+                } else {
+                    fs::create_dir_all(&d).map_err(|e| format!("创建临时目录失败: {e}"))?;
+                }
+                state
+                    .typz_work_dirs
+                    .lock()
+                    .map_err(|_| "内部状态锁失败".to_string())?
+                    .insert(key, d.clone());
+                d
+            }
+        };
+        ensure_typz_skeleton(&dest)?;
+        fs::write(dest.join("main.typ"), &doc.content)
+            .map_err(|e| format!("写入 main.typ 失败: {e}"))?;
+        if let Some(value) = &doc.sidecar {
+            let text = serde_json::to_string_pretty(value)
+                .map_err(|e| format!("序列化 sidecar 失败: {e}"))?;
+            fs::write(dest.join("state.json"), text)
+                .map_err(|e| format!("写入 state.json 失败: {e}"))?;
+        }
+        pack_typz(&dest, &path)?;
+    }
+    let mut updated = doc;
+    updated.modified_at = now_iso();
+    record_recent(app, &updated)?;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn create_blank_document(app: AppHandle) -> Result<DocumentFile, String> {
+    let settings = read_settings(&app)?;
+    let dir = documents_dir(&app)?;
+    let recent = crate::commands::settings::list_recent_files(app.clone()).unwrap_or_default();
+    let mut index = 0usize;
+    let name = loop {
+        let candidate = if index == 0 {
+            "未命名文档.typ".to_string()
+        } else {
+            format!("未命名文档 {index}.typ")
+        };
+        let path = dir.join(&candidate);
+        if !path.exists() && !recent.iter().any(|r| r.name == candidate) {
+            break candidate;
+        }
+        index += 1;
+        if index > 1000 {
+            return Err("无法分配新文档文件名".into());
+        }
+    };
+    let title = name.trim_end_matches(".typ").to_string();
+    let path = dir.join(&name);
+    let content = default_typst_source(&title, &settings);
+    fs::write(&path, &content).map_err(|e| format!("新建文档失败: {e}"))?;
+    let doc = DocumentFile {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        format: "typ".into(),
+        content,
+        modified_at: now_iso(),
+        sidecar: None,
+        assets_dir: path.parent().map(|p| p.to_string_lossy().into_owned()),
+    };
+    record_recent(&app, &doc)?;
+    Ok(doc)
+}
+
+#[tauri::command]
+pub fn open_document(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DocumentFile, String> {
+    open_document_at(&app, &state, PathBuf::from(path))
+}
+
+// async 选项使该同步函数在异步运行时执行，避免阻塞主线程时调用 blocking_pick_file 死锁。
+#[tauri::command(async)]
+pub fn pick_document(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<DocumentFile>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("TypDoc 文档", &["typ", "typz"])
+        .blocking_pick_file();
+    match picked {
+        Some(path) => {
+            let path = path.into_path().map_err(|e| format!("解析所选文件路径失败: {e}"))?;
+            open_document_at(&app, &state, path).map(Some)
+        }
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub fn save_document(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    doc: DocumentFile,
+) -> Result<DocumentFile, String> {
+    save_document_at(&app, &state, doc)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageAsset {
+    pub rel_path: String,
+    pub data_url: String,
+}
+
+/// 原生保存对话框：用于另存为 .typ / .typz / .pdf。
+#[tauri::command(async)]
+pub fn pick_save_path(
+    app: AppHandle,
+    default_name: String,
+    extension: String,
+) -> Result<Option<String>, String> {
+    let dialog = app
+        .dialog()
+        .file()
+        .set_file_name(default_name)
+        .add_filter(&extension.to_uppercase(), &[extension.as_str()]);
+    let picked = dialog.blocking_save_file();
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// 选择本地图片并复制到 .typz 的 assets/（纯 .typ 时放同级 assets/），返回 Typst 相对路径与 data URL。
+#[tauri::command(async)]
+pub fn pick_image_asset(
+    app: AppHandle,
+    assets_dir: String,
+) -> Result<Option<ImageAsset>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif", "svg"])
+        .blocking_pick_file();
+    let Some(path) = picked else { return Ok(None) };
+    let src = path
+        .into_path()
+        .map_err(|e| format!("解析图片路径失败: {e}"))?;
+    let file_name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "image.png".into());
+    let root = PathBuf::from(&assets_dir);
+    let assets = root.join("assets");
+    fs::create_dir_all(&assets).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
+    let mut target = assets.join(&file_name);
+    let mut counter = 1usize;
+    while target.exists() {
+        let stem = Path::new(&file_name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "image".into());
+        let ext = Path::new(&file_name)
+            .extension()
+            .map(|s| format!(".{}", s.to_string_lossy()))
+            .unwrap_or_default();
+        target = assets.join(format!("{stem}_{counter}{ext}"));
+        counter += 1;
+    }
+    fs::copy(&src, &target).map_err(|e| format!("复制图片失败: {e}"))?;
+    let rel = format!("assets/{}", target.file_name().unwrap().to_string_lossy());
+    let mime = match target
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let bytes = fs::read(&target).map_err(|e| format!("读取图片失败: {e}"))?;
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+    Ok(Some(ImageAsset {
+        rel_path: rel,
+        data_url: format!("data:{mime};base64,{encoded}"),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typz_roundtrip_keeps_main_typ_toml_assets_and_sidecar() {
+        let root = std::env::temp_dir().join("typdoc_typz_roundtrip_test");
+        let work = root.join("work");
+        let out = root.join("out");
+        let archive = root.join("roundtrip.typz");
+        let _ = fs::remove_dir_all(&root);
+        ensure_typz_skeleton(&work).unwrap();
+        fs::write(work.join("main.typ"), "= 测试\n\n中文正文。").unwrap();
+        fs::write(work.join("assets/note.txt"), "asset-data").unwrap();
+        fs::write(work.join("state.json"), r#"{"version":1,"comments":[]}"#).unwrap();
+
+        pack_typz(&work, &archive).unwrap();
+        extract_typz(&archive, &out).unwrap();
+        assert_eq!(fs::read_to_string(out.join("main.typ")).unwrap(), "= 测试\n\n中文正文。");
+        assert!(out.join("typst.toml").exists());
+        assert!(out.join("assets/note.txt").exists());
+        assert!(out.join("state.json").exists());
+        assert_eq!(fs::read_to_string(out.join("assets/note.txt")).unwrap(), "asset-data");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn default_source_honors_font_change_and_chinese_defaults() {
+        let mut settings = Settings::default();
+        settings.default_font = "SimSun".into();
+        let src = crate::commands::settings::default_typst_source("回归测试", &settings);
+        assert!(src.contains("#import \"@preview/pointless-size:0.1.3\": zh, zihao"));
+        assert!(src.contains("\"SimSun\""));
+        assert!(src.contains("size: zh(5)"));
+        assert!(src.contains("paper: \"a4\""));
+        assert!(src.contains("first-line-indent"));
+    }
+}
