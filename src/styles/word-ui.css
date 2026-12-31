@@ -653,3 +653,25 @@
 .page-setup-body-area { position: absolute; border: 1px dashed var(--word-blue, var(--accent)); background: rgba(47, 111, 237, 0.06); }
 .page-setup-dialog { min-width: 560px; }
 .page-setup-dialog .modal-foot { margin-top: 8px; }
+
+/* ================= v0.1.11 P0-1/P0-2：表格下拉 portal + 表布局分组紧凑堆叠 =================
+ * P0-1：表格下拉经 portal 挂 document.body（w-portal-menu），脱离 .w-ribbon 的
+ * overflow-x:auto/overflow-y:hidden 裁剪容器；z-index 60 高于 w-menu-scrim(40)。
+ * P0-2：表布局组内改用 w-ribbon-row 双/三行堆叠；仅 .w-tl 行内按钮按既有
+ * 「堆叠按钮 22px」纪律收高，不影响主 Ribbon 任何选项卡的控件尺寸。 */
+.w-portal-menu {
+  z-index: 60;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+.w-ribbon-row.w-tl {
+  height: 22px;
+  flex: 0 0 22px;
+  gap: 4px;
+}
+.w-ribbon-row.w-tl .w-icon-btn.small {
+  height: 22px;
+  min-width: 0;
+  padding: 0 5px;
+  gap: 3px;
+}

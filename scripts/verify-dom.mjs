@@ -357,25 +357,34 @@ const safeRender = (tabName, patch) => {
 };
 const tableDesignV19 = safeRender('table-design', { tab: 'table-design', tableApi: { ...ribbonProps.tableApi, inTable: true } });
 ok(tableDesignV19.includes('W3-2') && tableDesignV19.includes('表设计'), '表设计页签应有 W3-2 说明占位');
-// 3. 表布局页签分组与禁用项
+// 3. 表布局页签分组与禁用项（v0.1.11 按 Word 截图重排：表/绘图/行和列/合并/单元格大小/对齐方式/数据）
 const tableLayoutV19 = safeRender('table-layout', { tab: 'table-layout', tableApi: { ...ribbonProps.tableApi, inTable: true } });
-for (const g of ['选择', '行和列', '合并', '单元格大小', '自动调整', '对齐方式', '数据', '表格属性']) {
+for (const g of ['表', '绘图', '行和列', '合并', '单元格大小', '对齐方式', '数据']) {
   ok(tableLayoutV19.includes(`<span>${g}</span>`), `表布局页签缺少分组：${g}`);
 }
-for (const b of ['选择单元格', '选择表格', '在上方插入行', '删除单元格', '合并单元格', '拆分单元格', '拆分表格', '分布行', '分布列', '重复标题行', '查看网格线', '属性']) {
+for (const b of ['选择单元格', '选择表格', '查看网格线', '属性', '在上方插入行', '在下方插入行', '在左侧插入列', '在右侧插入列', '删除单元格', '删除行', '删除列', '删除表格', '合并单元格', '拆分单元格', '拆分表格', '高度 1cm', '高度自动', '根据内容', '根据窗口', '固定列宽', '分布行', '分布列', '顶端左对齐', '中部两端对齐', '底端居中', '文字方向', '重复标题行']) {
   ok(tableLayoutV19.includes(`aria-label="${b}"`), `表布局页签缺少按钮：${b}`);
 }
-for (const label of ['排序（尚未实现）', '转换为文本（尚未实现）', '公式 fx（尚未实现）']) {
+for (const label of ['排序（尚未实现）', '转换为文本（尚未实现）', '公式 fx（尚未实现）', '暂未实现：绘制表格（留 W3-2）', '暂未实现：橡皮擦（留 W3-2）']) {
   ok(disabledWith(tableLayoutV19, `title="${label}"`) || disabledWith(tableLayoutV19, `aria-label="${label}"`), `表布局禁用项需说明：${label}`);
 }
-// 4. 插入 → 表格下拉：网格选择器 + 禁用项
+// v0.1.11 P0-2：组内双/三行紧凑堆叠（w-ribbon-row w-tl），无单行平铺的 w-insert-row
+const tlRowCount = (tableLayoutV19.match(/w-ribbon-row w-tl/g) || []).length;
+ok(tlRowCount >= 13, `表布局应使用 w-tl 紧凑堆叠行（实际 ${tlRowCount} 行）`);
+ok(!tableLayoutV19.includes('w-insert-row'), '表布局页签不应再有单行平铺容器（w-insert-row）');
+// 4. 插入 → 表格下拉：网格选择器 + 禁用项 + portal 修复（v0.1.11 P0-1）
+const ribbonSrcV19 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+const wordUiCssV111 = readFileSync(fileURLToPath(new URL('../src/styles/word-ui.css', import.meta.url)), 'utf8');
 const insertV19 = renderRibbon({ tab: 'insert' });
 ok(insertV19.includes('aria-label="表格"'), '插入页签应有表格下拉按钮');
 ok(tableDialogsSrc.includes('InsertTableGrid') && tableDialogsSrc.includes('拖动选择表格尺寸'), '网格选择器存在');
-const ribbonSrcV19 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+ok(ribbonSrcV19.includes('createPortal') && ribbonSrcV19.includes('TableMenuPortal'), '表格下拉应经 portal 挂到应用根节点（脱离 .w-ribbon 裁剪容器）');
+ok(!ribbonSrcV19.includes('<div className="w-ribbon-menu w-table-menu" role="menu"'), '表格下拉不得再以绝对定位挂在 Ribbon 内部（会被 overflow-y:hidden 裁剪）');
+ok(wordUiCssV111.includes('.w-portal-menu') && wordUiCssV111.includes('z-index: 60'), 'portal 菜单层级应高于 w-menu-scrim(z-index:40)');
 for (const item of ['插入表格(I)…', '绘制表格(D)', '文本转换成表格(V)…', 'Excel 电子表格(X)', '快速表格(T)▸']) {
   ok(ribbonSrcV19.includes(item), `表格下拉缺菜单项：${item}`);
 }
+ok(wordUiCssV111.includes('.w-ribbon-row.w-tl'), '表布局 22px 堆叠纪律应写入 CSS');
 // 5. 表格属性对话框：5 页签 + 禁用子对话框（各页签分别渲染）
 const tpInitial = {
   tableWidthEnabled: false, tableWidth: { value: 100, unit: '%' },
