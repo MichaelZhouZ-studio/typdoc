@@ -125,4 +125,59 @@ const host = plugins.createPluginHost();
 assert.equal(host.contributions().length, 4);
 assert.equal(host.contributions('ribbonButton').length, 2);
 
-console.log('verify-core: 9/9 PASS');
+// 10. 图片往返：#image("assets/...") 反解析为 image 节点并水合 data URL，不出现源码块
+const imageDoc = {
+  type: 'doc',
+  content: [
+    { type: 'paragraph', content: [{ type: 'text', text: '封面图' }] },
+    { type: 'image', attrs: { src: 'data:image/png;base64,iVBORw0KGgo=', relPath: 'assets/pic.png' } },
+  ],
+};
+const imageTyp = model.serializeModelToTypst([], imageDoc);
+assert.ok(imageTyp.includes('#image("assets/pic.png")'));
+const imageParsed = model.parseTypstToModel(imageTyp);
+assert.equal(imageParsed.unmodeledCount, 0);
+assert.equal(imageParsed.doc.content[1].type, 'image');
+assert.equal(imageParsed.doc.content[1].attrs.relPath, 'assets/pic.png');
+const hydrated = await model.hydrateImageNodes(imageParsed.doc, async (rel) =>
+  rel === 'assets/pic.png' ? 'data:image/png;base64,iVBORw0KGgo=' : null,
+);
+assert.equal(hydrated.content[1].attrs.src, 'data:image/png;base64,iVBORw0KGgo=');
+assert.equal(hydrated.content[1].attrs.relPath, 'assets/pic.png');
+assert.equal(model.serializeModelToTypst([], hydrated), imageTyp);
+
+// 11. 3×3 表格保存→重开往返（可编辑结构完整、二次序列化一致）
+const row = (r, kind) => ({
+  type: 'tableRow',
+  content: [0, 1, 2].map((c) => ({
+    type: kind,
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: `r${r}c${c}` }] }],
+  })),
+});
+const table3Doc = { type: 'doc', content: [{ type: 'table', content: [row(0, 'tableHeader'), row(1, 'tableCell'), row(2, 'tableCell')] }] };
+const table3Typ = model.serializeModelToTypst(['#import "@preview/pointless-size:0.1.3": zh, zihao'], table3Doc);
+const table3Parsed = model.parseTypstToModel(table3Typ);
+assert.equal(table3Parsed.doc.content[0].type, 'table');
+assert.equal(table3Parsed.doc.content[0].content.length, 3);
+for (let r = 0; r < 3; r += 1) {
+  assert.equal(table3Parsed.doc.content[0].content[r].content.length, 3);
+  for (let c = 0; c < 3; c += 1) {
+    assert.equal(
+      table3Parsed.doc.content[0].content[r].content[c].content[0].content[0].text,
+      `r${r}c${c}`,
+    );
+  }
+}
+assert.equal(model.serializeModelToTypst([], table3Parsed.doc), model.serializeModelToTypst([], table3Doc));
+
+// 12. 单行简单表格可往返；复杂合并/列宽表格降级为 verbatimBlock 不丢源码
+const singleLine = '#table(columns: 2, [A], [B])\n';
+const singleParsed = model.parseTypstToModel(singleLine);
+assert.equal(singleParsed.doc.content[0].type, 'table');
+assert.equal(singleParsed.doc.content[0].content.length, 1);
+const complexTyp = '#table(columns: (1fr, 2fr), table.header([A], [B]), table.cell(colspan: 2)[C])\n';
+const complexParsed = model.parseTypstToModel(complexTyp);
+assert.equal(complexParsed.doc.content[0].type, 'verbatimBlock');
+assert.equal(complexParsed.doc.content[0].attrs.source, complexTyp.trim());
+
+console.log('verify-core: 12/12 PASS');

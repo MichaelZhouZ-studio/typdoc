@@ -415,6 +415,49 @@ pub fn pick_image_asset(
     }))
 }
 
+/// 重开文档后按 relPath 从 assets/ 读取图片并还原为 data URL，供画布 image 节点显示。
+#[tauri::command]
+pub fn read_image_asset(
+    assets_dir: Option<String>,
+    rel_path: String,
+) -> Result<Option<ImageAsset>, String> {
+    let rel = Path::new(&rel_path);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+    {
+        return Err(format!("非法图片相对路径: {rel_path}"));
+    }
+    let Some(root) = assets_dir.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(root).join(rel);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let mime = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let bytes = fs::read(&path).map_err(|e| format!("读取图片失败: {e}"))?;
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+    Ok(Some(ImageAsset {
+        rel_path,
+        data_url: format!("data:{mime};base64,{encoded}"),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,5 +494,27 @@ mod tests {
         assert!(src.contains("size: zh(5)"));
         assert!(src.contains("paper: \"a4\""));
         assert!(src.contains("first-line-indent"));
+    }
+
+    #[test]
+    fn read_image_asset_roundtrip_and_path_guard() {
+        let dir = std::env::temp_dir().join(format!("typdoc-asset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::write(dir.join("assets/pic.png"), b"fake-png-bytes").unwrap();
+        let asset = super::read_image_asset(
+            Some(dir.to_string_lossy().into_owned()),
+            "assets/pic.png".into(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(asset.rel_path, "assets/pic.png");
+        assert!(asset.data_url.starts_with("data:image/png;base64,"));
+        assert!(super::read_image_asset(
+            Some(dir.to_string_lossy().into_owned()),
+            "../escape.png".into(),
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

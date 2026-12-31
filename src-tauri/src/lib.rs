@@ -34,6 +34,7 @@ pub fn run() {
             commands::files::save_document_as,
             commands::files::pick_save_path,
             commands::files::pick_image_asset,
+            commands::files::read_image_asset,
             commands::drafts::delete_draft,
             commands::drafts::list_recoverable_drafts,
             commands::drafts::open_draft,

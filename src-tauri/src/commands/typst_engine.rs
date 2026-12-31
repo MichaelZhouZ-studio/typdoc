@@ -293,4 +293,38 @@ mod tests {
         let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
         assert!(svg.contains("<svg"), "表格未生成 SVG");
     }
+
+    #[test]
+    fn real_typst_roundtrip_image_and_3x3_table() {
+        use base64::Engine;
+        let dir = std::env::temp_dir().join(format!("typdoc-roundtrip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPjPAAACAwEAKOj8bQAAAABJRU5ErkJggg==")
+            .unwrap();
+        std::fs::write(dir.join("assets/pic.png"), png).unwrap();
+
+        let mut source = crate::commands::settings::default_typst_source("往返测试", &Settings::default());
+        source.push_str("#image(\"assets/pic.png\")\n\n");
+        source.push_str("#table(\n  columns: 3,\n");
+        for r in 0..3 {
+            for c in 0..3 {
+                source.push_str(&format!("  [r{r}c{c}],\n"));
+            }
+        }
+        source.push_str(")\n");
+
+        let (doc, diagnostics) = compile_document(source, Some(dir.clone()));
+        assert!(doc.is_some(), "图片/表格往返编译失败: {:?}", diagnostics);
+        assert!(
+            !diagnostics.iter().any(|d| d.starts_with("error")),
+            "图片/表格往返出现编译错误: {:?}",
+            diagnostics
+        );
+        let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
+        assert!(svg.contains("<svg"), "未生成 SVG");
+        assert!(svg.contains("<image"), "图片未在预览中可见");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

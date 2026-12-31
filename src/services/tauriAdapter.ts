@@ -34,6 +34,8 @@ export function createTauriAdapter(): TypDocBridge {
     openInShell: (path) => invoke<void>('open_in_shell', { path }),
     pickImageAsset: (assetsDir = null) =>
       invoke<ImageAsset | null>('pick_image_asset', { assetsDir }),
+    readImageAsset: (assetsDir, relPath) =>
+      invoke<ImageAsset | null>('read_image_asset', { assetsDir, relPath }),
     saveDocumentAs: (targetPath, doc) =>
       invoke<DocumentFile>('save_document_as', { targetPath, doc }),
     openDraft: (draftId) => invoke<DocumentFile>('open_draft', { draftId }),

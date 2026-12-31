@@ -137,6 +137,8 @@ export interface TypDocBridge {
   exportPdf(source: string, targetPath: string, assetsDir?: string | null): Promise<{ path: string; bytes: number }>;
   openInShell(path: string): Promise<void>;
   pickImageAsset(assetsDir?: string | null): Promise<ImageAsset | null>;
+  /** 重开文档后按 relPath 还原图片 data URL；找不到时返回 null。 */
+  readImageAsset(assetsDir: string | null, relPath: string): Promise<ImageAsset | null>;
   /** 另存为 / 将暂存草稿转为正式文件；规范目标后缀为 .typz 或 .typ。 */
   saveDocumentAs(targetPath: string, doc: DocumentFile): Promise<DocumentFile>;
   /** 恢复异常退出留下的暂存草稿。 */

@@ -16,10 +16,12 @@ import type { DiffLine } from '../editor/textDiff';
 import {
   applySettingsToPreamble,
   documentTypographyFromPreamble,
+  hydrateImageNodes,
   parseTypstToModel,
   preambleFromSettings,
   serializeModelToTypst,
 } from '../editor/typstModel';
+import type { DocNode } from '../editor/typstModel';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
 import type {
@@ -80,6 +82,18 @@ export function EditorPage({
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
   const initial = useMemo(() => parseTypstToModel(doc.content), [doc.content]);
+  const [hydratedInitial, setHydratedInitial] = useState<{ key: string; doc: DocNode } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const assetsDir = doc.assetsDir ?? null;
+    void hydrateImageNodes(initial.doc, async (relPath) => {
+      const asset = await bridge.readImageAsset(assetsDir, relPath);
+      return asset?.dataUrl ?? null;
+    }).then((hydrated) => {
+      if (alive) setHydratedInitial({ key: doc.path, doc: hydrated });
+    });
+    return () => { alive = false; };
+  }, [initial.doc, doc.assetsDir, doc.path]);
   const docTitle = doc.name.replace(/\.typz?$/i, '');
   const [preamble, setPreamble] = useState<string[]>(
     initial.preamble.length > 0 ? initial.preamble : preambleFromSettings(settings, docTitle),
@@ -164,7 +178,14 @@ export function EditorPage({
         setPreamble(parsed.preamble.length > 0 ? parsed.preamble : preambleFromSettings(settings, docTitle));
         setComments(nextSidecar?.comments ?? []);
         setSuggestions(nextSidecar?.suggestions ?? []);
-        editorRef.current?.commands.setContent(parsed.doc);
+        const assetsDir = doc.assetsDir ?? null;
+        void hydrateImageNodes(parsed.doc, async (relPath) => {
+          const asset = await bridge.readImageAsset(assetsDir, relPath);
+          return asset?.dataUrl ?? null;
+        }).then((hydrated) => {
+          editorRef.current?.commands.setContent(hydrated);
+          setEditorTick((n) => n + 1);
+        });
         setDirty(true);
         setSaveStatus('未保存');
         setEditorTick((n) => n + 1);
@@ -182,10 +203,10 @@ export function EditorPage({
 
   // 创建真实 TipTap 编辑器
   useEffect(() => {
-    if (!hostRef.current) return;
+    if (!hostRef.current || !hydratedInitial || hydratedInitial.key !== doc.path) return;
     const editor = createEditorKernel({
       element: hostRef.current,
-      content: initial.doc,
+      content: hydratedInitial.doc,
       editable: mode !== 'view',
       trackChanges: trackChangesRef.current,
       onUpdate: () => {
@@ -222,9 +243,9 @@ export function EditorPage({
       editorRef.current = null;
       setEditorInstance(null);
     };
-    // 仅随文档路径重建；同一文档的切换模式用下方 effect 处理
+    // 仅随文档路径与图片资源水合完成重建；同一文档的切换模式用下方 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.path]);
+  }, [doc.path, hydratedInitial]);
 
   useEffect(() => {
     trackChangesRef.current.enabled = mode === 'review';

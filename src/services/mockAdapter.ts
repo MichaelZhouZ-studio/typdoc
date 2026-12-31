@@ -203,6 +203,10 @@ export function createMockAdapter(): TypDocBridge {
       return null;
     },
 
+    async readImageAsset(_assetsDir: string | null, _relPath: string): Promise<ImageAsset | null> {
+      return null;
+    },
+
     async saveDocumentAs(targetPath: string, doc: DocumentFile): Promise<DocumentFile> {
       const settings = readJson<Settings>(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
       const updated: DocumentFile = {

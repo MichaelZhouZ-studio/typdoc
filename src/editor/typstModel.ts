@@ -339,66 +339,120 @@ function parseInline(raw: string): DocNode[] {
 }
 
 const PREAMBLE_LINE = /^\s*#(import|set|let|show|show:\s)/;
+const IMAGE_LINE = /^\s*#image\(\s*"([^"]+)"\s*(?:,[^\n]*)?\)\s*$/;
+
+/**
+ * 反解析 TypDoc 生成的 `#image("assets/...")` 为 TipTap image 节点，
+ * 保留 relPath；src 先置为相对路径，由 bridge.readImageAsset 水合为 data URL。
+ * 无法识别的 #image 调用（如带复杂计算的路径）返回 null 并原样保留。
+ */
+export function parseTypstImage(line: string): DocNode | null {
+  const m = IMAGE_LINE.exec(line);
+  if (!m) return null;
+  const relPath = m[1].replace(/\\\\/g, '\\').replace(/\\"/g, '"');
+  if (!relPath || relPath.startsWith('/') || relPath.split(/[\\/]/).includes('..')) return null;
+  return { type: 'image', attrs: { relPath, src: relPath } };
+}
+
+/** 递归遍历并替换图片节点的 src 为真实 data URL，不影响 relPath 与正文序列化。 */
+export async function hydrateImageNodes(
+  doc: DocNode,
+  resolve: (relPath: string) => Promise<string | null>,
+): Promise<DocNode> {
+  const walk = async (node: DocNode): Promise<DocNode> => {
+    const children = node.content ? await Promise.all(node.content.map(walk)) : undefined;
+    if (node.type !== 'image') {
+      return children ? { ...node, content: children } : node;
+    }
+    const relPath = typeof node.attrs?.relPath === 'string' ? node.attrs.relPath : null;
+    const currentSrc = typeof node.attrs?.src === 'string' ? node.attrs.src : '';
+    if (!relPath || currentSrc.startsWith('data:')) {
+      return children ? { ...node, content: children } : node;
+    }
+    const dataUrl = await resolve(relPath);
+    return {
+      ...node,
+      attrs: { ...node.attrs, src: dataUrl ?? currentSrc },
+      ...(children ? { content: children } : {}),
+    };
+  };
+  return walk(doc);
+}
 
 /**
  * 仅反解析 TypDoc 自己生成的简单 `#table(columns: N, [..], ...)`；
  * 外部复杂表格（含函数、计算的列宽、合并单元格等）返回 null 并由 verbatimBlock 原样保留。
  */
 function parseTypstTable(lines: string[], start: number): { node: DocNode; next: number } | null {
-  if (!/^\s*#table\(\s*$/.test(lines[start])) return null;
-  const collected: string[] = [];
-  let i = start;
-  while (i < lines.length && i < start + 500) {
-    collected.push(lines[i]);
-    if (lines[i].trim() === ')') {
-      i += 1;
-      break;
+  const first = lines[start].trim();
+  if (!/^#table\(\s*$/.test(first) && !/^#table\(/.test(first)) return null;
+  // 简单表（columns 为整数、单元格为 [...]）从 #table( 起逐字符配对括号；
+  // 一旦出现 table.header / table.cell / 列宽数组 / 函数计算，立即放弃并降级为 verbatimBlock。
+  const joined = lines.slice(start, start + 500).join('\n');
+  let pos = joined.indexOf('#table(');
+  if (pos !== 0) return null;
+  pos += '#table('.length;
+  let parenDepth = 1;
+  let end = pos;
+  while (end < joined.length && parenDepth > 0) {
+    const c = joined[end];
+    if (c === '\\') { end += 2; continue; }
+    if (c === '"') {
+      end += 1;
+      while (end < joined.length && joined[end] !== '"') {
+        if (joined[end] === '\\') end += 1;
+        end += 1;
+      }
+      end += 1;
+      continue;
     }
-    i += 1;
+    if (c === '(') parenDepth += 1;
+    else if (c === ')') parenDepth -= 1;
+    end += 1;
   }
-  const body = collected.join('\n');
-  const header = /^#table\(\s*columns:\s*(\d+)\s*,/.exec(body.trim());
+  if (parenDepth !== 0) return null;
+  const tailOfLastLine = joined.slice(end + 1).split('\n')[0].trim();
+  if (tailOfLastLine.length > 0) return null;
+  const body = joined.slice(pos, end - 1);
+  const header = /^\s*columns:\s*(\d+)\s*,/.exec(body);
   if (!header) return null;
   const cols = Number(header[1]);
   if (!Number.isInteger(cols) || cols < 1 || cols > 30) return null;
-  let pos = header[0].length;
+  let p = header[0].length;
   const cells: string[] = [];
-  while (pos < body.length) {
-    const ch = body[pos];
+  while (p < body.length) {
+    const ch = body[p];
     if (ch === ' ' || ch === '\n' || ch === '\t' || ch === ',') {
-      pos += 1;
+      p += 1;
       continue;
     }
-    if (ch === ')') {
-      if (body.slice(pos + 1).trim().length === 0) break;
-      return null;
-    }
     if (ch !== '[') return null;
-    pos += 1;
-    let depth = 1;
+    p += 1;
+    let cellDepth = 1;
     let inner = '';
-    while (pos < body.length && depth > 0) {
-      const c = body[pos];
-      if (c === '\\' && pos + 1 < body.length) {
-        inner += c + body[pos + 1];
-        pos += 2;
+    while (p < body.length && cellDepth > 0) {
+      const c = body[p];
+      if (c === '\\' && p + 1 < body.length) {
+        inner += c + body[p + 1];
+        p += 2;
         continue;
       }
-      if (c === '[') depth += 1;
+      if (c === '[') cellDepth += 1;
       else if (c === ']') {
-        depth -= 1;
-        if (depth === 0) {
-          pos += 1;
+        cellDepth -= 1;
+        if (cellDepth === 0) {
+          p += 1;
           break;
         }
       }
       inner += c;
-      pos += 1;
+      p += 1;
     }
-    if (depth !== 0) return null;
+    if (cellDepth !== 0) return null;
     cells.push(inner);
   }
   if (cells.length === 0 || cells.length % cols !== 0) return null;
+  const consumedLines = joined.slice(0, end).split('\n').length;
   const rows: DocNode[] = [];
   for (let r = 0; r < cells.length / cols; r += 1) {
     const rowCells: DocNode[] = [];
@@ -411,7 +465,7 @@ function parseTypstTable(lines: string[], start: number): { node: DocNode; next:
     }
     rows.push({ type: 'tableRow', content: rowCells });
   }
-  return { node: { type: 'table', content: rows }, next: i };
+  return { node: { type: 'table', content: rows }, next: start + consumedLines };
 }
 
 /** 外部 .typ 反解析为 TipTap 文档模型；无法建模的指令行保留为 verbatimBlock。 */
@@ -499,6 +553,12 @@ export function parseTypstToModel(source: string): {
     if (table) {
       content.push(table.node);
       i = table.next;
+      continue;
+    }
+    const image = parseTypstImage(line);
+    if (image) {
+      content.push(image);
+      i += 1;
       continue;
     }
     // 无法建模的独立 Typst 指令 / 公式等：原样保留，不覆盖
