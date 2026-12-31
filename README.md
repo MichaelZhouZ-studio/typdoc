@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.1.1（紧急修复主界面三栏布局塌陷、Ribbon 竖排、字体校验与编译状态矛盾；窗口回退原生标题栏）**。
+界面不向普通用户暴露源码。**当前版本：v0.1.2（修复 .typz 保存丢包与 unclosed delimiter、画布去除文档级源码、Ribbon 重叠、Word 式审阅/批注、核心快捷键）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,18 @@
 
 ---
 
-## 1. v0.1.1 紧急修复范围（当前）
+## 1. v0.1.2 修复轮范围（当前）
+
+基线 `v0.1.1`（commit `24d2f7e`）；只修复缺陷并重做审阅/批注交互，不新增 Word 功能大类。已打新标签 `v0.1.2`，不覆盖 `v0.1.1`。
+
+- **P0-1 保存丢包 / `unclosed delimiter`**：根因是反解析时 `PREAMBLE_LINE` 只抓单行，多行 `#set text(` 被截断，剩余参数行被当作正文原文回显，再保存时 preamble 缺右括号。修复：`scanBalancedBlock` 跨行括号配对收集文档级指令（未闭合时截到首个空行不吞正文）；`parseInline` 改平衡扫描支持嵌套 `#text(...)[...]` 与转义；`serializeInline` 固定 mark 顺序保证二次往返一致。保存链路：前端 `buildSavableSource()`（编辑器未就绪取消保存 → 序列化 → `validateTypstBalance` 括号/引号配对）→ Rust `validate_compile` 编译校验 → 临时文件原子替换 + `.typz` 写后读回比对；草稿另存先校验再转正；保存前保留上一版快照，无 sidecar 时删旧 `state.json`。
+- **P0-2 画布去除文档级源码**：`#import/#set/#let/#show` 统一存隐藏 preamble，画布只显示正文/标题/段落/列表/表格/图片/链接；新建空白只显示「未命名 N」与正文占位；外部 `.typ` 无法建模的 `#` 指令进默认折叠的「高级源码块」卡片，不裸露。
+- **P0-3 Ribbon / 布局**：按钮 `white-space:nowrap; flex:0 0 auto; width:auto; min-width`，插入行 `flex-wrap:nowrap`，堆叠按钮 22px；按 Word 分组整理插入/视图/审阅；审阅提示改为 Ribbon 下方 26px 独立细条可关闭；右侧预览/批注面板默认 280px，可拖拽（220–560）可关闭；保持 `decorations:true`。
+- **P1-1 Word 式审阅与批注**：修订开启后打字/删除/格式修改即记录（插入作者色下划线、删除删除线），连续输入/删除合并为一条修订，逐条或全部接受/拒绝；批注选中文字 `Ctrl+Alt+M` 新建 → 右侧内联卡片输入（`Ctrl+Enter` 保存、`Esc` 取消）→ 高亮 + 卡片（作者/时间/内容）→ 定位/删除；批注与修订分离；未决修订/批注/锚点存 `.typz` `state.json`，重开按文本上下文锚点恢复；纯 `.typ` 提示另存。
+- **P1-2 快捷键**：`Ctrl+N/O/S/P`、`Ctrl+Z/Y(Shift+Z)`、`Ctrl+B/I/U`、`Ctrl+F/H`、`Ctrl+1/2/3`（再按一次回正文）、`Ctrl+Alt+M` 新建批注、`Ctrl+Shift+E` 切换审阅/编辑；不拦截 `Ctrl+C/V/X`；输入法组合态与输入框内不误触；Ribbon tooltip 与快捷键清单（选项/帮助、Rust `get_shortcuts`）同步。
+- **回归**：`verify-core.mjs` 20/20；`cargo test` 10/10。
+
+## 1.1 v0.1.1 紧急修复范围
 
 只修回归与架构隐患，不新增功能；已打标签 `v0.1.0` 保持不变，新标签 `v0.1.1`。
 
@@ -136,27 +147,30 @@ cd C:\typdoc && npm run tauri build
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.1）
+## 6. 构建与验收命令结果（v0.1.2）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run build` | PASS（tsc + vite build） |
-| `node scripts/verify-core.mjs` | PASS，14/14（修订差分、序列化、preamble 联动、表格/图片往返、外部表格 verbatim、查找匹配、快照 diff、插件贡献点、字体规范化、布局结构约束） |
+| `npm run build` | PASS（tsc + vite build，311 modules） |
+| `node scripts/verify-core.mjs` | PASS，20/20（新增 v0.1.2：preamble 整块剥离与二次往返、富文本+图片+3×3 表格三次往返无 `unclosed delimiter`、空/仅标题/仅图片/仅表格边界往返、`validateTypstBalance` 配对校验与损坏 preamble 修复、sidecar 锚点恢复、v0.1.2 静态约束） |
 | `cd src-tauri && cargo check` | PASS，零错误零警告 |
-| `cd src-tauri && cargo build` | PASS |
-| `cd src-tauri && cargo test` | PASS，9/9（真实 Typst 离线中文编译、中文表格 SVG、图片+3×3 表格往返编译、未知首选字体清理、字体回退、`read_image_asset` 路径防护、.typz 往返、默认字体回归） |
-| `npm run tauri build` | PASS，NSIS + MSI 双包 |
+| `cd src-tauri && cargo test --release` | PASS，10/10（新增 `save_validation_rejects_unclosed_delimiter_and_accepts_default`） |
+| `npm run tauri build` | PASS，NSIS + MSI 双包（clean 构建，release 编译 49.05s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.1"`、
-`decorations = true`（原生标题栏，v0.1.1 回退）、`bundle.targets = ["nsis", "msi"]`。
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.2"`、
+`decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`。
 输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
 
 | 产物 | 路径 |
 |---|---|
-| 免安装调试版 | `C:\typdoc-target\debug\typdoc.exe` |
 | 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` |
-| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.1_x64-setup.exe` |
-| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.1_x64_en-US.msi` |
+| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.2_x64-setup.exe` |
+| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.2_x64_en-US.msi` |
+
+> 构建环境注意：本机 C 盘曾接近写满（`C:\typdoc-target\release\build\typdoc` 会累积多份约 287MB 的历史
+> `.lib`/`.rlib` 输出），表现为链接失败 `LNK1140`/`link.exe exit 1201`。打包前清理过期哈希目录、
+> 清理 `%LocalAppData%\npm-cache\_cacache` 与 `~\.cargo\registry\cache` 后可正常完成打包。
+> 正式版冒烟：启动 `C:\typdoc-target\release\typdoc.exe` 后进程 `Responding=True`、窗口标题 `TypDoc`、内存约 85MB。
 
 ---
 
@@ -170,7 +184,7 @@ C:\typdoc\
 │   ├── App.tsx / main.tsx
 │   ├── pages/                      # StartPage / BackstagePage / SettingsPage / EditorPage
 │   ├── components/                 # WordTitleBar / WordStartNav / RecentFilesList / FluentIcons / Dialogs / Ribbon / EditorSidePanels
-│   ├── editor/                     # EditorKernel / extensions / typstModel
+│   ├── editor/                     # EditorKernel / extensions / typstModel / sidecarMarks / selection
 │   ├── theme/  i18n/  styles/  services/
 └── src-tauri/
     ├── tauri.conf.json  capabilities/  icons/
@@ -189,7 +203,9 @@ C:\typdoc\
 - 外部 `.typ` 为**基础反解析**：已识别标题、段落、列表、`*strong*`/`_em_`/`#link`/`#text` 等；
   其他 `#` 指令与公式以 `verbatimBlock` 原样保留，不作结构化编辑。
 - 审阅模式为 Word 式可编辑修订：直接打字/删除即记录插入（作者色下划线）与删除（作者色删除线），
-  在右侧「审阅」栏逐条接受/拒绝；查看模式只读。未决插入不写入纯 `.typ`，修订存 `.typz` sidecar。
+  连续输入/删除合并为一条修订；在右侧「审阅」栏逐条或全部接受/拒绝；查看模式只读。
+  未决插入不写入纯 `.typ`，修订存 `.typz` sidecar；重开时按文本上下文锚点恢复，锚点无法唯一匹配时
+  批注退化为仅保留卡片并提示，修订可能不恢复标记（v0.1.2 限制）。
 - `.typz` 重新打包使用 Deflate；可读入 Zstandard 压缩条目（zip crate 不提供 zstd 写入）。
 - 导航「页面」为页码列表，不含页面缩略图。
 - 批注/建议/锚点仅在 `.typz` 完整支持；纯 `.typ` 保存会提示另存为 `.typz`。
@@ -203,7 +219,22 @@ C:\typdoc\
 
 ## 9. 人工验收步骤（建议顺序）
 
-1. **安装**：运行 `TypDoc_0.1.1_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
+### v0.1.2 修复轮人工验收（请先做这一组）
+
+A1. **保存丢包（第一优先）**：新建空白文档 → 输入多段中文 + 标题 + 加粗 + 插入一张图片 + 3×3 表格 → `Ctrl+S` 保存 `.typz` → 关闭文档/窗口 → 重新打开该 `.typz` → 确认正文、标题、加粗、图片、表格全部完整、**画布不空白**、无 `unclosed delimiter` 报错；用压缩软件查看 `main.typ` 开头是完整的多行 `#set text(...)` 块（含右括号）。
+A2. **画布无源码**：新建空白只显示「未命名 N」与正文占位，不出现 `#import` / `#set text(` 等源码；打开一个含 `#let` / 复杂指令的外部 `.typ`，确认无法建模的内容收进默认折叠的「高级源码块 · N 行」卡片，点击可展开、默认不裸露。
+A3. **二次往返**：打开 `.typz` → 不做修改直接再保存 → 关闭重开，内容不变、无重复 preamble；再修改一段文字保存重开仍正常。
+A4. **Ribbon 布局**：核对开始/插入/视图/审阅四个选项卡按钮文字不重叠、不溢出、不换行；把窗口缩到最窄再还原，标签行与分组保持水平；左侧「插入」只含表格/插图/链接，「视图」含导航面板/标尺/实时预览/全屏，「审阅」含批注/修订开关/编辑模式/查看模式/全部接受/全部拒绝。
+A5. **审阅提示条与右侧面板**：切审阅模式后，状态提示出现在 Ribbon 下方细条（不覆盖画布），点 ✕ 可关闭；右侧面板默认约 280px，拖左边界可调宽、拖回可缩窄，点关闭后画布变宽且不遮 Ribbon。
+A6. **审阅修订**：审阅模式下连续输入一段文字 → 整段合并为一条插入修订（作者色下划线）→ 点「接受」→ 文字成为正文、下划线消失；选中文字按 Delete → 出现删除线 → 点「拒绝」→ 文字恢复；再试「全部接受」「全部拒绝」；接受/拒绝后右侧预览同步更新。
+A7. **批注**：选中文字 → `Ctrl+Alt+M`（或点「新建批注」）→ 右侧出现内联批注卡片 → 输入内容 `Ctrl+Enter` 保存 → 正文高亮 + 卡片显示作者与时间 → 点卡片「定位」光标跳到对应文字 → 点「删除」确认高亮与卡片同时消失；批注内容不出现在正文 `.typ` 中。
+A8. **修订/批注持久化**：审阅模式下留一条未决修订 + 新建一条批注 → 保存 `.typz` → 关闭重开 → 右侧面板仍显示该修订与批注，正文对应位置仍有下划线/删除线/高亮；另存为纯 `.typ` 时应提示修订/批注需保存为 `.typz`。
+A9. **快捷键**：在正文中依次按 `Ctrl+S`（保存）、`Ctrl+Z`/`Ctrl+Y`（撤销/重做）、`Ctrl+B/I/U`（加粗/斜体/下划线）、`Ctrl+F`/`Ctrl+H`（查找/替换）、`Ctrl+1/2/3`（标题，再按一次回正文）、`Ctrl+Shift+E`（切换审阅/编辑）、`Ctrl+Alt+M`（新建批注）、`Ctrl+N/O/P`；在查找框内输入文字确认快捷键不误触、输入法组合态不触发；`Ctrl+C/V/X` 正常复制粘贴剪切。
+A10. **边界不丢包**：分别测试空文档、仅一个标题、仅一张图片、仅一个表格 → 保存 `.typz` → 关闭重开均完整；保存后确认上一版快照保留在「版本历史」中。
+
+### v0.1.1 及之前回归（可抽测）
+
+1. **安装**：运行 `TypDoc_0.1.2_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
 2. **测试 4 回归**：选项 → 常规 → 「新建文档默认中文字体」等线改宋体 → 点「确定」→
    检查标签不竖排、无横向滚动条 → 关闭重开 → 新建空白文档 → 确认生成源码含 `"SimSun"` 且页面不崩。
 3. **主题与防闪烁**：切深色 / 经典蓝 / 跟随系统，改 Windows 深色模式验证实时响应；关闭重开确认不闪浅色。

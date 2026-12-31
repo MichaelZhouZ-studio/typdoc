@@ -2,6 +2,27 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.2 (2026-12-31)
+
+修复轮：解决 `.typz` 保存后重开变成空白 / `unclosed delimiter`、画布露出文档级源码、Ribbon 按钮重叠，并重做 Word 式审阅/批注与核心快捷键。基线 `v0.1.1`（`24d2f7e`），不覆盖旧标签。
+
+### Fixed
+- **保存丢包与 `unclosed delimiter`**：根因是反解析 `parseTypstToModel` 的 `PREAMBLE_LINE` 只收单行，多行 `#set text(` 仅保留首行，把 `font: (...)` / `size: zh(5),` / `)` 当正文原文回显，再保存时 preamble 截断导致括号不闭合。现改用 `scanBalancedBlock` 跨行括号配对整块收集文档级指令，未闭合时截到首个空行不吞正文；`parseInline` 改 `findBalanced`/`findUnescaped` 平衡扫描，支持嵌套 `#text(...)[...]` 与反斜杠反转义；`serializeInline` 固定 mark 包裹顺序保证二次往返一致。
+- **保存链路三重防线**：前端 `buildSavableSource()`（编辑器未就绪拒绝保存 → `serializeModelToTypst` → `validateTypstBalance` 括号/引号配对校验）→ Rust `typst_engine::validate_compile` 编译校验（失败提示「保存已取消：文档未通过 Typst 编译校验，原文件保持不变。」）→ 临时文件 + 原子替换写盘，`.typz` 写完 `main.typ` 立即读回比对；草稿另存为转正前同样先校验，校验失败不删草稿。保存前 `createSnapshot` 保留上一版快照；`sidecar` 为空时清理旧 `state.json`。
+- **画布去除文档级源码**：文档级 `#import/#set/#let/#show` 统一进隐藏 preamble，画布只显示正文/标题/段落/列表/表格/图片/链接；新建空白只显示「未命名 N」与正文占位；外部 `.typ` 中无法建模的 `#` 指令进 `verbatimBlock` 并改为默认折叠的卡片（「高级源码块 · N 行（默认折叠，点击展开）」）。
+- **Ribbon 重叠与分组**：`.w-icon-btn.small` 固定 `width:58px` 改 `width:auto; min-width:58px; flex:0 0 auto`，`.w-insert-row` 改 `flex-wrap:nowrap`，三行堆叠按钮高度 22px 装入 96px Ribbon；按 Word 分组重排插入（表格/图片/链接）/视图（导航面板/标尺/实时预览/全屏）/审阅（批注、修订开关与编辑/查看模式、全部接受/全部拒绝）；审阅状态提示移至 Ribbon 下方 26px 独立细条，可关闭且不遮挡画布。
+- **右侧面板**：默认宽 280px，可拖拽调宽（220–560px，`body.col-resizing`），可手动关闭；关闭后画布自动变宽不覆盖 Ribbon。
+
+### Added
+- **Word 式审阅**：修订开启后直接打字/删除/格式修改即记录，插入为作者色下划线、删除为删除线；连续输入/删除合并为同一条修订（`collectSuggestionRuns` + `RevisionMeta.mergeOffset`）；逐条或全部接受/拒绝，接受/拒绝后模型与预览同步。
+- **批注交互**：选中文字按 `Ctrl+Alt+M` 或点「新建批注」→ 右侧面板内联卡片输入（`Ctrl+Enter` 保存、`Esc` 取消）→ 保存后正文高亮 + 卡片显示作者/时间/内容；支持点击定位与删除，删除同时清除高亮；批注不写入正文 `.typ`。
+- **`.typz` 修订/批注持久化**：`CommentItem`/`SuggestionItem` 新增 `anchor: {before, after}`，新增 `src/editor/sidecarMarks.ts` 纯函数（`collectMarkRanges`/`anchorForRange`/`locateAnchor`/`locateComment`/`locateSuggestion`/`planRestore`）；重开 `.typz` 按文本上下文锚点恢复插入/删除修订与批注高亮，锚点缺失时提示「批注锚点未找到，仅保留批注卡片」；纯 `.typ` 存盘提示另存 `.typz`。
+- **快捷键**：`Ctrl+N/O/S/P`、`Ctrl+Z/Y(Shift+Z)`、`Ctrl+B/I/U`、`Ctrl+F/H`、`Ctrl+1/2/3`（再按一次回正文）、`Ctrl+Alt+M` 新建批注、`Ctrl+Shift+E` 切换审阅/编辑模式；不拦截 `Ctrl+C/V/X`；输入法组合态与输入框内不误触；Ribbon tooltip 与选项/帮助快捷键清单同步（Rust `get_shortcuts`）。
+- **测试**：`scripts/verify-core.mjs` 扩至 20/20（新增新建文档 preamble 整块剥离与二次往返、富文本+图片+3×3 表格三次往返无 `unclosed delimiter`、空/仅标题/仅图片/仅表格边界往返、`validateTypstBalance`、sidecar 锚点恢复、v0.1.2 静态约束）；`cargo test` 10/10（新增 `save_validation_rejects_unclosed_delimiter_and_accepts_default`）。
+
+### Changed
+- 版本号统一为 `0.1.2`（`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`APP_VERSION`、安装包文件名）；不恢复自定义标题栏，保持 `decorations:true`。
+
 ## 0.1.1 (2026-12-31)
 
 紧急修复 v0.1.0 引入的主界面布局塌陷、Ribbon 竖排与字体/编译状态矛盾，并收敛架构隐患；不新增功能，保留 `v0.1.0` 标签。

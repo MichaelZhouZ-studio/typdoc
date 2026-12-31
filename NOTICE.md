@@ -1,7 +1,8 @@
-# NOTICE — 参考来源与许可证说明（TypDoc v0.1.0）
+# NOTICE — 参考来源与许可证说明（TypDoc v0.1.2）
 
-本项目在开发 v0.0.1–v0.1.0 时阅读了下列公开项目的架构、交互与设计思路，并在此基础上**独立实现**。
-未复制任何 GPL 等限制性代码，也未打包任何商业字体文件（仅按字体名引用系统字体）。
+本项目在开发 v0.0.1–v0.1.2 时阅读了下列公开项目与产品公开文档的架构、交互与设计思路，并在此基础上**独立实现**。
+未复制任何 GPL 等限制性代码，未复制微软 Word 的 logo、商标、专有图标或截图资源，
+也未打包任何商业字体文件（仅按字体名引用系统字体）。
 各参考项目的许可证以各自仓库当前 `LICENSE` 文件为准；下表为开发时核对结果，
 其中标注「未确认」的项目请在后续版本引入其具体代码或资产前再次核实。
 
@@ -22,6 +23,7 @@
 | FidusWriter Typst export filter（[FidusWriter](https://github.com/FidusWriter/FidusWriter)） | 未确认（引入具体代码前须核对） | 表格 `#table` 生成、colspan/rowspan → `table.cell()`、图片资源打包思路参考 |
 | [`zhyzetton/simple-editor`](https://github.com/zhyzetton/simple-editor) | MIT（已核对 `main/LICENSE`，Copyright 2026 MD编辑器 contributors） | Tauri 2 + React + TipTap 工作区与 `assets/` 图片组织方式参考 |
 | [`microsoft/fluentui-system-icons`](https://github.com/microsoft/fluentui-system-icons) / [`@fluentui/react-icons`](https://www.npmjs.com/package/@fluentui/react-icons) | MIT | 界面图标语义集（已作为 npm 运行依赖安装，MIT 声明随依赖保留） |
+| Microsoft Word 官方产品帮助（审阅、修订、批注公开文档，如「在 Word 中跟踪更改」） | 文档参考（只读思路，未复制文本/截图/图标） | v0.1.2 Word 式审阅与批注重构的交互思路：修订开启后直接编辑、插入下划线/删除删除线、逐条及全部接受/拒绝、批注卡片锚定正文高亮、Ribbon 分组与提示条位置 |
 
 ## 第三方运行依赖（主要）
 
@@ -30,7 +32,7 @@
 - TipTap / ProseMirror（`@tiptap/core`、`@tiptap/pm`、`@tiptap/starter-kit` 及扩展）：MIT
 - Rust crates：`typst` / `typst-pdf` / `typst-svg` / `typst-kit` 0.13.1（Apache-2.0）、
   `serde` / `serde_json`（MIT 或 Apache-2.0）、`zip`（MIT 或 Apache-2.0）、
-  `winreg`（MIT 或 Apache-2.0）、`chrono`（MIT 或 Apache-2.0）、`comemo`（MIT 或 Apache-2.0）、`base64`（MIT/Apache-2.0）
+  `chrono`（MIT 或 Apache-2.0）、`comemo`（MIT 或 Apache-2.0）、`base64`（MIT/Apache-2.0）
 - Vendored 宏包：`src-tauri/resources/pointless-size/` 为 `@preview/pointless-size:0.1.3`
   的 MIT 许可源码（用于离线编译，含原 `LICENSE`），未打包任何字体文件。
 - 界面图标：`@fluentui/react-icons`（**Fluent UI System Icons**，Microsoft 开源，**MIT** 许可证），
