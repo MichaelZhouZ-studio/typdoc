@@ -23,11 +23,13 @@ import { PageRenderLayer } from './src/components/PageRenderLayer.tsx';
 import { ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog } from './src/components/WordFeatureDialogs.tsx';
 import { TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } from './src/components/TableDialogs.tsx';
 import { CrossReferenceDialog } from './src/components/InsertDialogs.tsx';
+import { UpdateDialog } from './src/components/UpdateDialog.tsx';
+import { UPDATE_SOURCES } from './src/services/updaterSources.ts';
 import { defaultHeaderFooter, defaultPageSetup, parseTypstToModel } from './src/editor/typstModel.ts';
 import { EditorPage } from './src/pages/EditorPage.tsx';
 import { buildDefaultTypstSource, DEFAULT_SETTINGS } from './src/services/defaults.ts';
 import { buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } from './src/editor/pageGeometry.ts';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, UpdateDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
 `;
 
 const out = buildSync({
@@ -42,7 +44,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, UpdateDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -68,7 +70,7 @@ const ribbonProps = {
   showGrid: false, onToggleGrid: noop, designId: 'classic', onApplyDesign: noop, onApplyLayout: noop,
   onInsertMath: noop, onInsertFootnote: noop, onInsertToc: noop, onInsertPageBreak: noop,
   onInsertCrossRef: noop, onInsertBibliography: noop, onImageWidth: noop, onImageCaption: noop,
-  onOpenHelp: noop, onOpenShortcuts: noop, onOpenFeedback: noop, onOpenDocs: noop,
+  onOpenHelp: noop, onOpenShortcuts: noop, onOpenFeedback: noop, onOpenDocs: noop, onCheckUpdate: noop,
   customStyles: [], onApplyStyle: noop, onOpenCreateStyle: noop, onOpenApplyStyles: noop,
   headerFooter: { preset: 'blank', headerText: '', headerLeft: '', headerCenter: '', headerRight: '', footerText: '', showPageNumber: false, firstPageDifferent: false, headerFirst: '', footerFirst: '', oddEvenDifferent: false, headerEven: '', footerEven: '', headerDistanceCm: 1.25, footerDistanceCm: 1.25 },
   onApplyHeaderFooterPreset: noop, onOpenHeaderFooterEdit: noop, onRemoveHeaderFooter: noop,
@@ -429,4 +431,33 @@ ok(editorSrcV18.includes('InsertTableDialogEx') && !editorSrcV18.includes('<Inse
 ok(editorSrcV18.includes('tableInsertRemember') && editorSrcV18.includes('onApplySettingsPatch?.({'), '记忆尺寸应写入应用设置（不进 .typz）');
 ok(editorSrcV18.includes("e.preventDefault()") && editorSrcV18.includes('setTableCtxMenu'), '表格右键菜单应 preventDefault 并弹出');
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量 + v0.1.9 表格进阶)`);
+// ==================== §v0.1.10 应用内更新 ====================
+const updateDialogSrcV110 = readFileSync(fileURLToPath(new URL('../src/components/UpdateDialog.tsx', import.meta.url)), 'utf8');
+const updaterSourcesSrcV110 = readFileSync(fileURLToPath(new URL('../src/services/updaterSources.ts', import.meta.url)), 'utf8');
+// 1. 更新弹窗 SSR 渲染（无 Tauri 依赖、不阻塞）
+const udHtml = renderToStaticMarkup(React.createElement(UpdateDialog, {
+  api: { checkSource: async () => ({ updateAvailable: false, version: null, notes: null, sourceUsed: 'mock', error: null }), install: async () => {} },
+  lockedSource: null,
+  onLockedSourceChange: noop,
+  onInstallAccepted: noop,
+  onClose: noop,
+}));
+ok(udHtml.includes('aria-label="检查更新"') && udHtml.includes('aria-label="更新状态"'), '更新弹窗应有可访问的状态与角色');
+ok(udHtml.includes('aria-label="更新源选择"'), '更新弹窗应内置源选择（不放选项页）');
+for (const s of ['ghfast.top', 'ghproxy.net', 'GitHub 直连']) ok(udHtml.includes(s), `源选择缺项：${s}`);
+ok(udHtml.includes('aria-label="稍后"') && udHtml.includes('aria-label="重新检查"'), '更新弹窗应有稍后/重新检查按钮');
+ok(!updateDialogSrcV110.includes('@tauri-apps/api'), '更新弹窗不得直接依赖 Tauri API（由父级注入订阅）');
+// 2. 源序列与镜像形态约束
+ok(UPDATE_SOURCES.length === 3 && UPDATE_SOURCES[2].mirrorPrefix === null, '源序列应为镜像×2 + 直连兜底');
+ok(UPDATE_SOURCES.every((s) => s.endpoint.includes('updates/latest.json')), '各源 endpoint 均指向静态更新清单');
+ok(!updaterSourcesSrcV110.includes('releases/download/') || UPDATE_SOURCES.every((s) => !s.endpoint.includes('/tree/')), '镜像不用于拉取仓库目录（ghproxy 形态约束）');
+// 3. Ribbon 帮助页签入口 + EditorPage 静默检查/保存纪律
+ok(ribbonSrcV19.includes('检查更新'), '帮助页签应有「检查更新」入口');
+ok(editorSrcV18.includes('checkUpdate(updaterApi)') && editorSrcV18.includes('setTimeout'), 'EditorPage 应有启动静默检查（延迟、不弹窗）');
+ok(editorSrcV18.includes('handleUpdateInstall') && editorSrcV18.includes('await doSave()'), '安装前应先保存脏文档（不静默丢内容）');
+ok(editorSrcV18.includes("listen('typdoc-updater-progress'"), 'EditorPage 应订阅下载进度事件');
+ok(editorSrcV18.includes('<UpdateDialog'), 'EditorPage 应渲染更新弹窗');
+// 4. 弹窗不触碰编辑态单层与分页预览互斥（弹窗为独立 overlay，不改 stage 结构）
+ok(!updateDialogSrcV110.includes('page-render-layer') && !updateDialogSrcV110.includes('data-render-mode'), '更新弹窗不得触碰编辑/预览渲染层');
+
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量 + v0.1.9 表格进阶 + v0.1.10 更新)`);

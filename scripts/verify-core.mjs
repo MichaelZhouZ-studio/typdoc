@@ -1490,3 +1490,127 @@ assert.equal(
 
 console.log('verify-core: 33/33 PASS (含 v0.1.9 表格进阶 = 32/32 全保留 + 幂等矩阵/夹具/布局度量/文档台账)');
 
+// ==================== §34 v0.1.10 应用内更新：多源回退编排（离线 mock，不依赖网络） ====================
+const upd = loadTS('../src/services/updaterSources.ts');
+
+/** mock api：按脚本化的行为返回（record 调用轨迹供断言）。 */
+function makeMockApi({ failCheckFor = new Set(), failInstallFor = new Set(), version = '0.1.10' } = {}) {
+  const record = { check: [], install: [] };
+  const api = {
+    record,
+    checkSource: async (endpoint, mirrorPrefix) => {
+      record.check.push({ endpoint, mirrorPrefix });
+      const source = upd.UPDATE_SOURCES.find((s) => s.endpoint === endpoint);
+      if (failCheckFor.has(source?.id)) {
+        return { updateAvailable: false, version: null, notes: null, sourceUsed: endpoint, error: '模拟网络失败' };
+      }
+      return { updateAvailable: version !== 'same', version: version === 'same' ? null : version, notes: '说明', sourceUsed: endpoint, error: null };
+    },
+    install: async () => {
+      record.install.push('x');
+      // 每次安装前必有一次对同源的 check（installUpdateFlow 的约定），
+      // 因此按最近一次 check 的源判定本次安装是否失败。
+      const lastCheck = record.check[record.check.length - 1];
+      const source = upd.UPDATE_SOURCES.find((s) => s.endpoint === lastCheck?.endpoint);
+      if (failInstallFor.has(source?.id)) {
+        throw new Error('下载或验签失败: 模拟验签不通过');
+      }
+    },
+    openManualPage: async () => {},
+  };
+  return api;
+}
+
+// 34.1 源序列：ghfast.top → ghproxy.net → GitHub 直连
+assert.deepEqual(
+  upd.UPDATE_SOURCES.map((s) => s.id),
+  ['ghfast', 'ghproxy', 'github'],
+  '更新源顺序符合规格',
+);
+assert.ok(upd.UPDATE_SOURCES[2].mirrorPrefix === null, 'GitHub 直连源无镜像前缀');
+assert.ok(upd.UPDATE_SOURCES[0].endpoint.includes('ghfast.top') && upd.UPDATE_SOURCES[0].endpoint.includes('updates/latest.json'), '镜像 endpoint 覆盖清单 JSON');
+assert.equal(upd.RELEASES_MANUAL_URL, 'https://github.com/MichaelZhouZ-studio/typdoc/releases/latest', '手动下载入口指向 Releases');
+
+// 34.2 多源顺序尝试、任一成功即止（首源成功后不再调其他源）
+{
+  const api = makeMockApi();
+  const outcome = await upd.checkUpdate(api);
+  assert.equal(outcome.status, 'available', '首源成功 → available');
+  if (outcome.status === 'available') {
+    assert.equal(outcome.version, '0.1.10');
+    assert.equal(outcome.sourceId, 'ghfast', '首源即 ghfast');
+  }
+  assert.equal(api.record.check.length, 1, '任一成功即止，不再尝试后续源');
+}
+
+// 34.3 检查失败自动切下一个源
+{
+  const api = makeMockApi({ failCheckFor: new Set(['ghfast']) });
+  const outcome = await upd.checkUpdate(api);
+  assert.equal(outcome.status, 'available', '首源失败 → 第二源成功');
+  if (outcome.status === 'available') assert.equal(outcome.sourceId, 'ghproxy');
+  assert.equal(api.record.check.length, 2, '失败后切换到下一源');
+}
+
+// 34.4 全部源失败：明确错误列表 + 手动下载入口，不假装成功
+{
+  const api = makeMockApi({ failCheckFor: new Set(['ghfast', 'ghproxy', 'github']) });
+  const outcome = await upd.checkUpdate(api);
+  assert.equal(outcome.status, 'failed');
+  assert.equal(api.record.check.length, 3, '三个源全部尝试');
+  if (outcome.status === 'failed') {
+    assert.equal(outcome.errors.length, 3, '每源错误都记录（不误报为成功）');
+    assert.ok(outcome.errors.every((e) => e.includes('模拟网络失败')), '错误包含具体原因');
+    assert.equal(outcome.manualUrl, upd.RELEASES_MANUAL_URL, '全败给手动下载入口');
+  }
+}
+
+// 34.5 已是最新：任一源确认即返回 up-to-date
+{
+  const api = makeMockApi({ version: 'same' });
+  const outcome = await upd.checkUpdate(api);
+  assert.equal(outcome.status, 'up-to-date');
+  assert.equal(api.record.check.length, 1, '无需再试后续源');
+}
+
+// 34.6 手动锁定源：只走该源（检查与安装都不碰其他源）
+{
+  const api = makeMockApi({ failCheckFor: new Set(['ghproxy']) });
+  const outcome = await upd.checkUpdate(api, { lockedSource: 'ghproxy' });
+  assert.equal(outcome.status, 'failed', '锁定的源失败 → 直接失败，不回退其他源');
+  assert.equal(api.record.check.length, 1, '锁定后不尝试其他源');
+  assert.ok(api.record.check[0].endpoint.includes('ghproxy.net'), '锁定的源是 ghproxy');
+}
+
+// 34.7 下载/验签失败自动切下一源（每次安装前先重新检查）
+{
+  const api = makeMockApi({ failInstallFor: new Set(['ghfast']) });
+  const outcome = await upd.installUpdateFlow(api, 'ghfast');
+  assert.equal(outcome.status, 'installing', '首源安装失败 → 第二源成功');
+  if (outcome.status === 'installing') assert.equal(outcome.sourceId, 'ghproxy');
+  assert.equal(api.record.install.length, 2, '两次安装尝试（有界重试）');
+  assert.equal(api.record.check.length, 2, '每次安装前先重新检查该源');
+}
+
+// 34.8 安装全部失败：错误列表 + 手动入口
+{
+  const api = makeMockApi({ failInstallFor: new Set(['ghfast', 'ghproxy', 'github']) });
+  const outcome = await upd.installUpdateFlow(api, 'ghfast');
+  assert.equal(outcome.status, 'install-failed');
+  if (outcome.status === 'install-failed') {
+    assert.equal(outcome.errors.length, 3, '三个源的失败都被记录');
+    assert.ok(outcome.errors.every((e) => e.includes('下载/验签失败') || e.includes('模拟')), '错误含验签/下载失败原因');
+    assert.equal(outcome.manualUrl, upd.RELEASES_MANUAL_URL);
+  }
+}
+
+// 34.9 锁定源的安装流：只尝试该源一次
+{
+  const api = makeMockApi({ failInstallFor: new Set(['github']) });
+  const outcome = await upd.installUpdateFlow(api, 'github', { lockedSource: 'github' });
+  assert.equal(outcome.status, 'install-failed');
+  assert.equal(api.record.check.length, 1, '锁源安装不尝试其他源');
+}
+
+console.log('verify-core: 34/34 PASS (v0.1.9 33/33 全保留 + v0.1.10 更新编排离线断言)');
+
