@@ -70,6 +70,8 @@ export interface SidecarData {
     font?: string;
     sizeArg?: number;
   };
+  /** 双路径恢复：TypDoc 自己保存的 .typz 附带完整 TipTap JSON 快照，重开时精确恢复正文；不写入 main.typ。 */
+  model?: unknown;
 }
 
 export interface DocumentFile {

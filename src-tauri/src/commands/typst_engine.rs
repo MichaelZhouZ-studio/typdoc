@@ -406,6 +406,47 @@ mod tests {
     }
 
     #[test]
+    fn v013_function_form_marks_and_escaped_text_compile() {
+        // v0.1.3：序列化改为 #strong[…]/#emph[…] 函数形式并全量转义危险字符，需能通过真实 Typst 编译校验。
+        // 逐项校验，失败时明确指出是哪个转义字符在 Typst 标记模式下不合法。
+        let base = crate::commands::settings::default_typst_source("标记测试", &Settings::default());
+        let marks = "中#strong[文]加粗与#emph[斜]体，词中标记不应被当字面量。";
+        let cases: Vec<(&str, &str)> = vec![
+            ("strong/emph", marks),
+            ("line-head =", "\\= 开头"),
+            ("line-head -", "\\- 列表"),
+            ("line-head +", "\\+ 加号"),
+            ("slash", "\\/ 斜杠 1\\. 编号"),
+            ("double-dash", "\\-\\-"),
+            ("line-comment", "\\/\\/ 不是注释"),
+            ("block-comment", "\\/\\* 不是块注释"),
+            ("dollar", "\\$x\\$"),
+            ("backtick", "\\`c\\`"),
+            ("angle", "\\<l\\>"),
+            ("tilde", "\\~w"),
+            ("at", "\\@ref"),
+            ("hash", "\\#h"),
+            ("brackets", "\\[x\\]"),
+            ("star", "\\*b\\*"),
+            ("underscore", "\\_i\\_"),
+            ("backslash", "a\\\\b"),
+            ("quote", "\\\"q\\\""),
+            (
+                "combined",
+                r#"\= 开头 \- 列表 \+ 加号 \/ 斜杠 1\. 编号 \-\- \/\/ \/\* \$x\$ \`c\` \<l\> \~w \@ref \#h \[x\] \*b\* \_i\_ a\\b \"q\""#,
+            ),
+        ];
+        let mut failures: Vec<String> = Vec::new();
+        for (name, snippet) in cases {
+            let source = format!("{base}\n{snippet}\n");
+            if let Err(errs) = validate_compile(&source, None) {
+                failures.push(format!("{name} => {errs:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "以下转义在 Typst 中不合法: {failures:#?}");
+    }
+
+    #[test]
     fn unknown_preferred_font_is_sanitized_before_typst() {
         let mut settings = Settings::default();
         settings.default_font = "Noto Serif CJK SC".into();

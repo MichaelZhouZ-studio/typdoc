@@ -11,19 +11,24 @@ export interface DocNode {
   marks?: { type: string; attrs?: Record<string, unknown> }[];
 }
 
-function escapeTypstText(text: string): string {
+/**
+ * Typst markup 模式全量转义：除内联标记字符外，还转义行首会开启块结构的 `=`/`-`/`+`/`/`
+ * 以及行内会触发简写与注释的 `--`/`//`/`/*` 等字符；行首 `1.` 单独转义防有序列表。
+ */
+export function escapeTypstText(text: string): string {
   return text
-    .replace(/\\/g, '\\\\')
-    .replace(/\*/g, '\\*')
-    .replace(/_/g, '\\_')
-    .replace(/#/g, '\\#')
-    .replace(/\[/g, '\\[')
-    .replace(/\]/g, '\\]')
-    .replace(/@/g, '\\@');
+    .replace(/([\\#$*_`<>@~[\]=\-+\/])/g, '\\$1')
+    .replace(/^(\s*\d+)\.(?=\s|$)/, '$1\\.');
 }
 
+/** Typst 字符串字面量：转义反斜杠、引号及换行/制表符，保证任意内容不破坏字面量。 */
 function escapeTypstString(text: string): string {
-  return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
 }
 
 /** 与 Rust default_typst_source 保持一致，文档级设置不进入正文画布。 */
@@ -180,10 +185,11 @@ export function serializeInline(node: DocNode): string {
       const attrs = mark.attrs ?? {};
       switch (mark.type) {
         case 'bold':
-          out = `*${out}*`;
+          // 函数形式在词中部分加粗时也合法（*…* 在词中会被 Typst 当字面量，导致标记未闭合）
+          out = `#strong[${out}]`;
           break;
         case 'italic':
-          out = `_${out}_`;
+          out = `#emph[${out}]`;
           break;
         case 'strike':
           out = `#strike[${out}]`;
@@ -305,15 +311,49 @@ function serializeBlock(node: DocNode): string {
       return String(node.attrs?.source ?? '');
     case 'horizontalRule':
       return '#line()';
-    default:
-      return (node.content ?? []).map(serializeBlock).join('\n\n');
+    default: {
+      // 未知块降级：纯文本子节点拼成转义文本，其余递归；绝不抛错
+      const kids = node.content ?? [];
+      if (kids.length === 0) return node.text ? escapeTypstText(node.text) : '';
+      if (kids.every((c) => c.type === 'text')) {
+        return kids.map((c) => escapeTypstText(c.text ?? '')).join('');
+      }
+      return kids.map((c) => serializeBlock(c)).join('\n\n');
+    }
   }
 }
 
-/** 文档模型（preamble + TipTap JSON 正文）→ 干净可编译的 .typ 源码。 */
+/** 文档模型（preamble + TipTap JSON 正文）→ 干净可编译的 .typ 源码。序列化绝不抛错：单个畸形节点降级为文本/verbatim。 */
 export function serializeModelToTypst(preamble: string[], doc: DocNode): string {
-  const body = (doc.content ?? []).map(serializeBlock).filter((s) => s.trim().length > 0);
-  return [...preamble, '', body.join('\n\n'), ''].join('\n');
+  const blocks = doc.content ?? [];
+  const body = blocks
+    .map((block) => {
+      try {
+        return serializeBlock(block);
+      } catch {
+        // 未知/畸形节点降级：优先保留可读文本，绝不因单节点异常中断保存
+        try {
+          const text = rawText(block);
+          return text ? escapeTypstText(text) : '';
+        } catch {
+          return '';
+        }
+      }
+    })
+    .filter((s) => s.trim().length > 0);
+  let pre: string[] = [];
+  try {
+    pre = Array.isArray(preamble) ? preamble : [];
+  } catch {
+    pre = [];
+  }
+  return [...pre, '', body.join('\n\n'), ''].join('\n');
+}
+
+/** 收集节点下的全部纯文本（序列化异常时的兜底）。 */
+function rawText(node: DocNode): string {
+  if (typeof node.text === 'string') return node.text;
+  return (node.content ?? []).map(rawText).join('');
 }
 
 type InlineMark = { type: string; attrs?: Record<string, unknown> };
@@ -378,7 +418,12 @@ function findUnescaped(src: string, from: number, needle: string): number {
 }
 
 function unescapeTypstString(text: string): string {
-  return text.replace(/\\(.)/g, '$1');
+  return text.replace(/\\(.)/g, (_m, c: string) => {
+    if (c === 'n') return '\n';
+    if (c === 't') return '\t';
+    if (c === 'r') return '\r';
+    return c;
+  });
 }
 
 /**
@@ -441,11 +486,12 @@ function parseInline(raw: string, inherited: InlineMark[] = []): DocNode[] {
       }
     }
 
-    const fnMark = /^#(strike|underline|highlight)\[/.exec(rest);
+    const fnMark = /^#(strong|emph|strike|underline|highlight)\[/.exec(rest);
     if (fnMark) {
       const bracket = findBalanced(raw, i + fnMark[0].length - 1, '[', ']');
       if (bracket) {
-        pushInner(bracket.inner, [{ type: fnMark[1] }]);
+        const markType = fnMark[1] === 'strong' ? 'bold' : fnMark[1] === 'emph' ? 'italic' : fnMark[1];
+        pushInner(bracket.inner, [{ type: markType }]);
         i = bracket.end;
         continue;
       }
@@ -495,14 +541,23 @@ function isBodyBlockStart(line: string): boolean {
 function scanBalancedBlock(lines: string[], start: number): number {
   let depth = 0;
   let quote: string | null = null;
+  let blockComment = false;
   let firstBlankAfterOpen = -1;
   for (let i = start; i < lines.length; i += 1) {
     const line = lines[i];
     if (i > start && line.trim() === '' && depth > 0 && firstBlankAfterOpen < 0) {
       firstBlankAfterOpen = i;
     }
+    if (i === start && /^\s*\/\//.test(line)) return start + 1;
     for (let j = 0; j < line.length; j += 1) {
       const c = line[j];
+      if (blockComment) {
+        if (c === '*' && line[j + 1] === '/') {
+          blockComment = false;
+          j += 1;
+        }
+        continue;
+      }
       if (quote) {
         if (c === '\\') {
           j += 1;
@@ -516,10 +571,15 @@ function scanBalancedBlock(lines: string[], start: number): number {
         continue;
       }
       if (c === '/' && line[j + 1] === '/') break;
+      if (c === '/' && line[j + 1] === '*') {
+        blockComment = true;
+        j += 1;
+        continue;
+      }
       if (c === '(' || c === '[' || c === '{') depth += 1;
       else if (c === ')' || c === ']' || c === '}') depth -= 1;
     }
-    if (depth <= 0 && !quote) return i + 1;
+    if (depth <= 0 && !quote && !blockComment) return i + 1;
   }
   // 直到文件末尾仍未闭合：不吞掉正文，只保留到第一个空行之前。
   return firstBlankAfterOpen > 0 ? firstBlankAfterOpen : lines.length;
@@ -831,6 +891,47 @@ export function parseTypstToModel(source: string): {
     content.push({ type: 'paragraph' });
   }
   return { preamble, doc: { type: 'doc', content }, unmodeledCount };
+}
+
+/** 校验外部传入的 JSON 是否是结构合法的 TipTap doc（用于 state.json 恢复路径的防御）。 */
+export function isValidDocModel(value: unknown): value is DocNode {
+  if (!value || typeof value !== 'object') return false;
+  const isNode = (n: unknown): boolean => {
+    if (!n || typeof n !== 'object') return false;
+    const node = n as Record<string, unknown>;
+    if (typeof node.type !== 'string' || node.type.length === 0) return false;
+    if (node.text !== undefined && typeof node.text !== 'string') return false;
+    if (node.content !== undefined && !Array.isArray(node.content)) return false;
+    if (node.marks !== undefined && !Array.isArray(node.marks)) return false;
+    if (Array.isArray(node.content) && !node.content.every(isNode)) return false;
+    return true;
+  };
+  const root = value as Record<string, unknown>;
+  return root.type === 'doc' && Array.isArray(root.content) && root.content.every(isNode);
+}
+
+/**
+ * 双路径打开的正文恢复：
+ * 1) TypDoc 自己保存的 .typz：state.json 中带有完整 model 快照，直接精确恢复正文（fromState=true）；
+ * 2) 外部 .typ 或没有 model 的旧 .typz：回退 parseTypstToModel 的 best-effort 反解析。
+ * preamble 始终以 main.typ / .typ 源码为准（文档级配置不进正文画布）。
+ */
+export function restoreModelFromSidecar(
+  source: string,
+  sidecar: { model?: unknown } | null | undefined,
+): { preamble: string[]; doc: DocNode; unmodeledCount: number; fromState: boolean } {
+  const parsed = parseTypstToModel(source);
+  const model = sidecar?.model;
+  if (isValidDocModel(model)) {
+    let cloned: DocNode = model;
+    try {
+      cloned = JSON.parse(JSON.stringify(model)) as DocNode;
+    } catch {
+      cloned = model;
+    }
+    return { preamble: parsed.preamble, doc: cloned, unmodeledCount: 0, fromState: true };
+  }
+  return { ...parsed, fromState: false };
 }
 
 /** 字号选项：中文号数 + pt 双模式。 */

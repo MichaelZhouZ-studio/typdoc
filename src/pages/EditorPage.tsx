@@ -21,8 +21,8 @@ import {
   applySettingsToPreamble,
   documentTypographyFromPreamble,
   hydrateImageNodes,
-  parseTypstToModel,
   preambleFromSettings,
+  restoreModelFromSidecar,
   sanitizePreambleFonts,
   serializeModelToTypst,
   validateTypstBalance,
@@ -95,7 +95,11 @@ export function EditorPage({
   const trackChangesRef = useRef({ enabled: false, author: APP_AUTHOR });
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
-  const initial = useMemo(() => parseTypstToModel(doc.content), [doc.content]);
+  // 双路径：.typz 优先用 state.json 的 model 快照精确恢复正文；外部 .typ 回退 best-effort 反解析
+  const initial = useMemo(
+    () => restoreModelFromSidecar(doc.content, doc.sidecar),
+    [doc.content, doc.sidecar],
+  );
   const [hydratedInitial, setHydratedInitial] = useState<{ key: string; doc: DocNode } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -199,7 +203,7 @@ export function EditorPage({
   }, [docTypography]);
 
   const sidecar = useCallback((): SidecarData | null => {
-    if (comments.length === 0 && suggestions.length === 0 && mode === 'edit') return null;
+    if (comments.length === 0 && suggestions.length === 0 && mode === 'edit' && !editorRef.current) return null;
     // 保存前把修订/批注的扁平文本范围转成前后文锚点，重开 .typz 时据此恢复标记
     const editor = editorRef.current;
     let flatText = '';
@@ -219,7 +223,15 @@ export function EditorPage({
       const range = suggestionRanges.find((r) => r.id === s.id);
       return range ? { ...s, anchor: anchorForRange(flatText, range.from, range.to) } : s;
     });
-    return { version: 1, comments: anchoredComments, suggestions: anchoredSuggestions, editorState: { mode } };
+    // 双路径：附带正文模型快照，TypDoc 自己生成的 .typz 重开时可精确恢复（不写入 main.typ）
+    const model = editor ? editor.getJSON() : undefined;
+    return {
+      version: 1,
+      comments: anchoredComments,
+      suggestions: anchoredSuggestions,
+      editorState: { mode },
+      ...(model ? { model } : {}),
+    };
   }, [comments, suggestions, mode]);
 
   const currentSource = useCallback((): string => {
@@ -258,7 +270,7 @@ export function EditorPage({
         setSaveStatus('已保存');
       },
       loadContent: (content, nextSidecar) => {
-        const parsed = parseTypstToModel(content);
+        const parsed = restoreModelFromSidecar(content, nextSidecar);
         setPreamble(
           parsed.preamble.length > 0
             ? sanitizePreambleFonts(parsed.preamble, fonts)
