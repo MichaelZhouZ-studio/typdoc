@@ -5,6 +5,7 @@ import type { EditMode, RibbonTab } from '../components/Ribbon';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
+import type { RevisionMeta } from '../editor/extensions';
 import { computeSelectionState } from '../editor/selection';
 import type { SelectionState } from '../editor/selection';
 import {
@@ -14,6 +15,7 @@ import {
   preambleFromSettings,
   serializeModelToTypst,
 } from '../editor/typstModel';
+import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
 import type { CommentItem, DocumentFile, Settings, SidecarData, SuggestionItem } from '../services/types';
 
@@ -58,6 +60,7 @@ export function EditorPage({
 }: EditorPageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
+  const trackChangesRef = useRef({ enabled: false, author: APP_AUTHOR });
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
   const initial = useMemo(() => parseTypstToModel(doc.content), [doc.content]);
@@ -93,7 +96,6 @@ export function EditorPage({
   const [zoom, setZoom] = useState(settings.canvasZoom);
   const [fullscreen, setFullscreen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [draftSuggestion, setDraftSuggestion] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saveStatus, setSaveStatus] = useState('已保存');
   const [previewSvg, setPreviewSvg] = useState<string | null>(null);
@@ -127,12 +129,29 @@ export function EditorPage({
       element: hostRef.current,
       content: initial.doc,
       editable: mode !== 'view',
+      trackChanges: trackChangesRef.current,
       onUpdate: () => {
         setDirty(true);
         setSaveStatus('未保存');
         setEditorTick((n) => n + 1);
       },
-      onTransaction: () => {
+      onTransaction: (transaction) => {
+        const revision = transaction.getMeta('typdocRevision') as RevisionMeta | undefined;
+        if (revision) {
+          setSuggestions((prev) => [
+            ...prev,
+            {
+              id: revision.id,
+              kind: revision.kind,
+              text: revision.text,
+              status: 'pending',
+              createdAt: revision.createdAt,
+            },
+          ]);
+          setDirty(true);
+          setSaveStatus('未保存');
+          setEditorTick((n) => n + 1);
+        }
         setSelection(computeSelectionState(editor, typographyRef.current));
       },
     });
@@ -150,7 +169,8 @@ export function EditorPage({
   }, [doc.path]);
 
   useEffect(() => {
-    editorRef.current?.setEditable(mode === 'edit');
+    trackChangesRef.current.enabled = mode === 'review';
+    editorRef.current?.setEditable(mode !== 'view');
   }, [mode]);
 
   // 标题大纲与字数
@@ -317,51 +337,6 @@ export function EditorPage({
     [jumpToText],
   );
 
-  const markDeleteSuggestion = useCallback(() => {
-    const editor = editorRef.current;
-    if (!editor || mode !== 'review') return;
-    const { from, to } = editor.state.selection;
-    if (from === to) {
-      onNotify('请先选中要建议删除的文字');
-      return;
-    }
-    const id = uid('s');
-    const text = editor.state.doc.textBetween(from, to, ' ');
-    editor.chain().focus().setMark('typdocSuggestion', { suggestionId: id, kind: 'delete' }).run();
-    setSuggestions((prev) => [
-      ...prev,
-      { id, kind: 'delete', text, status: 'pending', createdAt: new Date().toISOString() },
-    ]);
-    setSideTab('review');
-    setDirty(true);
-  }, [mode, onNotify]);
-
-  const addInsertSuggestion = useCallback(() => {
-    const editor = editorRef.current;
-    if (!editor || mode !== 'review') return;
-    const text = draftSuggestion.trim();
-    if (!text) return;
-    const id = uid('s');
-    const pos = editor.state.selection.to;
-    editor
-      .chain()
-      .focus()
-      .setTextSelection(pos)
-      .insertContent({
-        type: 'text',
-        text,
-        marks: [{ type: 'typdocSuggestion', attrs: { suggestionId: id, kind: 'insert' } }],
-      })
-      .run();
-    setSuggestions((prev) => [
-      ...prev,
-      { id, kind: 'insert', text, status: 'pending', createdAt: new Date().toISOString() },
-    ]);
-    setDraftSuggestion('');
-    setDirty(true);
-    onNotify('已记录插入建议，接受后进入正式文档');
-  }, [mode, draftSuggestion, onNotify]);
-
   const resolveSuggestion = useCallback(
     (id: string, accept: boolean) => {
       const editor = editorRef.current;
@@ -390,6 +365,7 @@ export function EditorPage({
           tr.removeMark(r.from, r.to, markType);
         }
       }
+      tr.setMeta('typdocTrackChanges', true);
       editor.view.dispatch(tr);
       setSuggestions((prev) =>
         prev.map((s) => (s.id === id ? { ...s, status: accept ? 'accepted' : 'rejected' } : s)),
@@ -457,19 +433,16 @@ export function EditorPage({
         onBack={onBack}
       />
 
-      {mode === 'review' && ribbonTab === 'review' && (
-        <div className="ribbon" style={{ gap: 8 }}>
-          <span style={{ fontSize: 12 }}>审阅模式：选中文字后</span>
-          <button type="button" className="btn" onClick={markDeleteSuggestion}>标记删除建议</button>
-          <input
-            type="text"
-            placeholder="输入插入建议内容…"
-            value={draftSuggestion}
-            onChange={(e) => setDraftSuggestion(e.target.value)}
-            style={{ maxWidth: 260 }}
-          />
-          <button type="button" className="btn primary" onClick={addInsertSuggestion}>添加插入建议</button>
-          <span className="field-hint">未决建议仅存 .typz sidecar，接受后才写入 .typ</span>
+      {mode === 'review' && (
+        <div className="track-changes-bar">
+          <span className="track-badge">修订已开启</span>
+          <span>
+            作者：{APP_AUTHOR} · 直接打字/删除即可记录修订（插入下划线、删除删除线）；
+            在右侧「审阅」栏逐条接受或拒绝。
+          </span>
+          {doc.format === 'typ' && (
+            <strong>纯 .typ 不保留未决修订，请「另存 .typz」</strong>
+          )}
         </div>
       )}
 
@@ -524,6 +497,9 @@ export function EditorPage({
                 ].filter(Boolean).join(' / ') || '常规'}
               </span>
               <span>{mode === 'edit' ? '编辑' : mode === 'review' ? '审阅（修订）' : '只读查看'}</span>
+              {mode === 'review' && (
+                <span>未决修订 {suggestions.filter((s) => s.status === 'pending').length} 条</span>
+              )}
               <span className="status-spacer" />
               <span>缩放 {zoom}%</span>
               <span>{saveStatus}</span>

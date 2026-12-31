@@ -174,7 +174,7 @@ export function SidePanel({
           <>
             {!isTypz && suggestions.length > 0 && (
               <div className="banner" style={{ marginBottom: 8, fontSize: 11 }}>
-                未决建议仅存 .typz sidecar，请另存为 .typz。
+                未决修订仅存 .typz sidecar，请另存为 .typz 以保留。
               </div>
             )}
             {suggestions.filter((s) => s.status === 'pending').length === 0 ? (

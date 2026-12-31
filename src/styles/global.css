@@ -860,16 +860,39 @@ textarea:focus {
   border-bottom: 1px dashed #d8a400;
 }
 
+/* Word 式修订：插入=作者色下划线，删除=作者色删除线 */
 .paper .ProseMirror ins.typdoc-insert {
   text-decoration: underline;
-  text-decoration-color: #1a8a3c;
-  background: #e7f7ea;
+  text-decoration-color: #1a73e8;
+  text-decoration-thickness: 1.5px;
+  color: #1a73e8;
+  background: rgba(26, 115, 232, 0.08);
 }
 
 .paper .ProseMirror del.typdoc-delete {
   text-decoration: line-through;
-  text-decoration-color: #c0392b;
-  background: #fdeceb;
+  text-decoration-color: #c5221f;
+  color: #c5221f;
+  background: rgba(197, 34, 31, 0.08);
+}
+
+.track-changes-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  font-size: 12px;
+  background: #eef4ff;
+  border-bottom: 1px solid #c6dafc;
+  color: #24476b;
+}
+
+.track-badge {
+  background: #1a73e8;
+  color: #fff;
+  border-radius: 2px;
+  padding: 1px 6px;
+  font-weight: 600;
 }
 
 .paper .ProseMirror img {

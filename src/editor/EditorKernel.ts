@@ -11,11 +11,14 @@ import { Editor } from '@tiptap/core';
 import type { JSONContent } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import { editorExtensions } from './extensions';
+import type { TrackChangesState } from './extensions';
 
 export interface EditorKernelOptions {
   element: HTMLElement;
   content: JSONContent;
   editable?: boolean;
+  /** 可变开关对象：审阅模式下 enabled=true，修订插件据此拦截文本事务。 */
+  trackChanges?: TrackChangesState;
   onUpdate?: (json: JSONContent) => void;
   onTransaction?: (transaction: Transaction) => void;
 }
@@ -23,7 +26,7 @@ export interface EditorKernelOptions {
 export function createEditorKernel(options: EditorKernelOptions): Editor {
   return new Editor({
     element: options.element,
-    extensions: editorExtensions(),
+    extensions: editorExtensions(options.trackChanges),
     content: options.content,
     editable: options.editable ?? true,
     onUpdate: ({ editor }) => options.onUpdate?.(editor.getJSON()),

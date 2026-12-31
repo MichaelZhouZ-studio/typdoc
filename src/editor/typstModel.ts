@@ -118,6 +118,10 @@ export function documentTypographyFromPreamble(
 
 export function serializeInline(node: DocNode): string {
   if (node.type === 'text') {
+    // 未决插入修订不写入正式 .typ；未决删除的文本仍按原文保留，接受删除后才移除。
+    if ((node.marks ?? []).some((m) => m.type === 'typdocSuggestion' && m.attrs?.kind === 'insert')) {
+      return '';
+    }
     let out = escapeTypstText(node.text ?? '');
     for (const mark of node.marks ?? []) {
       const attrs = mark.attrs ?? {};
