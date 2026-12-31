@@ -1,6 +1,6 @@
-# NOTICE — 参考来源与许可证说明（TypDoc v0.0.3）
+# NOTICE — 参考来源与许可证说明（TypDoc v0.1.0）
 
-本项目在开发 v0.0.1–v0.0.3 时阅读了下列公开项目的架构、交互与设计思路，并在此基础上**独立实现**。
+本项目在开发 v0.0.1–v0.1.0 时阅读了下列公开项目的架构、交互与设计思路，并在此基础上**独立实现**。
 未复制任何 GPL 等限制性代码，也未打包任何商业字体文件（仅按字体名引用系统字体）。
 各参考项目的许可证以各自仓库当前 `LICENSE` 文件为准；下表为开发时核对结果，
 其中标注「未确认」的项目请在后续版本引入其具体代码或资产前再次核实。
@@ -17,6 +17,11 @@
 | Typesetter `.typz` 格式规范 | 规范说明 | ZIP 容器：根目录 `typst.toml` + `main.typ` + 资源目录，可选 sidecar 状态文件 |
 | `MichaelZhouZ-studio/Typst-Writing-zh_cn` | MIT | 中文排版默认配置（CJK 字体、首行缩进、A4 边距）与编译/预检流程参考 |
 | `pointless-size` Typst 宏包 | MIT | 中文字号号数映射（`zh()` / `zihao()`），默认五号 `zh(5)` = 10.5pt |
+| [`yadav-kapil/fluent-ui-sample-design`](https://github.com/yadav-kapil/fluent-ui-sample-design) | 未确认（`main/LICENSE` 返回 404；任务规格标注 MIT，引入具体代码前须复核） | Word Web 版 Fluent UI 复刻的 Ribbon / Backstage / Style Gallery 布局与控件顺序参考（只读思路） |
+| [`raazkhnl/rk-word-editor`](https://github.com/raazkhnl/rk-word-editor)（含 `@raazkhnl/rk-editor-ui`） | MIT（已核对 `main/LICENSE`，Copyright 2026 RaaZ Khanal） | Word 风格 toolbar / menubar / find bar / status bar / outline 周边组件交互参考（只读思路） |
+| FidusWriter Typst export filter（[FidusWriter](https://github.com/FidusWriter/FidusWriter)） | 未确认（引入具体代码前须核对） | 表格 `#table` 生成、colspan/rowspan → `table.cell()`、图片资源打包思路参考 |
+| [`zhyzetton/simple-editor`](https://github.com/zhyzetton/simple-editor) | MIT（已核对 `main/LICENSE`，Copyright 2026 MD编辑器 contributors） | Tauri 2 + React + TipTap 工作区与 `assets/` 图片组织方式参考 |
+| [`microsoft/fluentui-system-icons`](https://github.com/microsoft/fluentui-system-icons) / [`@fluentui/react-icons`](https://www.npmjs.com/package/@fluentui/react-icons) | MIT | 界面图标语义集（已作为 npm 运行依赖安装，MIT 声明随依赖保留） |
 
 ## 第三方运行依赖（主要）
 
@@ -28,7 +33,9 @@
   `winreg`（MIT 或 Apache-2.0）、`chrono`（MIT 或 Apache-2.0）、`comemo`（MIT 或 Apache-2.0）、`base64`（MIT/Apache-2.0）
 - Vendored 宏包：`src-tauri/resources/pointless-size/` 为 `@preview/pointless-size:0.1.3`
   的 MIT 许可源码（用于离线编译，含原 `LICENSE`），未打包任何字体文件。
-- 界面图标与自绘 SVG：本项目自行绘制，不使用微软 Word 商标或专有图标资源。
+- 界面图标：`@fluentui/react-icons`（**Fluent UI System Icons**，Microsoft 开源，**MIT** 许可证），
+  MIT 声明随依赖与 `package-lock.json` 保留；图标仅作功能语义映射（`src/components/FluentIcons.tsx`），
+  未复制微软 Word 产品 logo、商标或截图资源。自绘部分仅限文档徽标与缩略图示意。
 
 完整依赖及版本见 `package-lock.json` 与 `src-tauri/Cargo.lock`。
 

@@ -2,6 +2,24 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.0 (2026-12-31)
+
+修复图片/表格 `.typz` 往返阻塞缺陷，并按用户提供的 6 张 Word 截图复刻开始页、开始选项卡与文件页面。
+
+### Fixed
+- **图片往返**：`#image("assets/...")` 优先反解析为 TipTap `image` 节点并保留 `relPath`；新增 Rust `read_image_asset`（路径穿越防护）与前端 `hydrateImageNodes`，重开文档与还原快照时水合 `src` 为 data URL，预览可见、不再出现源码块。
+- **表格往返**：`parseTypstTable` 改为括号配对扫描，支持多行/单行简单表并重建 `table → tableRow → tableCell/tableHeader`；复杂外部表格（合并单元格、列宽数组、函数）降级 `verbatimBlock` 原样保留，不报错不丢内容。
+
+### Added
+- **开始页**：Word 左侧 72px 窄导航、新建标题与更多模板、空白文档卡片、胶囊标签/搜索/文件列。
+- **开始选项卡**：完整标签行（文件/开始/插入/绘图/设计/布局/引用/邮件/审阅/视图/帮助）与剪贴板/字体/段落/样式/编辑/批注与模式分组；Fluent UI System Icons（`@fluentui/react-icons`，MIT）；样式库与选区高亮跟随；Word 式导航面板与状态栏。
+- **文件页面（Backstage）**：左侧全功能栏、与开始页共享的最近列表、信息视图（位置/大小/页数/字数/修改时间与保护/检查/管理占位）、另存为/导出 PDF/导出图片（SVG）/打印/关闭入口。
+- Word 式无系统装饰单标题栏（快速访问/居中搜索/窗口控制），`decorations = false`。
+
+### Changed
+- 版本统一为 0.1.0；`vite.config.ts` 设 `base: './'`；`NOTICE.md` 补齐 v0.1.0 参考项目与 Fluent MIT 声明。
+- 验证：`npm run build` PASS，`verify-core.mjs` 12/12，`cargo check` PASS，`cargo test` 6/6，`npm run tauri build` PASS（NSIS + MSI）。
+
 ## 0.0.4 (2026-12-31)
 
 默认 `.typz` + Word 式文件生命周期、表格基础、查找替换、本地版本快照、打印预览与插件入口预留。
