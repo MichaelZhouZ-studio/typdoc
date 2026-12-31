@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TypDoc",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "identifier": "com.typdoc.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -33,7 +33,10 @@
     "publisher": "Zhou Michael",
     "fileAssociations": [
       {
-        "ext": ["typz", "typ"],
+        "ext": [
+          "typz",
+          "typ"
+        ],
         "name": "TypDoc Document",
         "description": "TypDoc document (.typz / .typ)",
         "role": "Editor",

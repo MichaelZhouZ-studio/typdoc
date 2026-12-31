@@ -2,6 +2,30 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.9 (2026-12-31)
+
+W3 功能攻坚第一波：表格进阶（结构 + 表布局 + 表格属性 + 插入入口 + 右键菜单）转正为 Word 对标交互面；#42/#43 校准搭车收敛。基线 `v0.1.8`（`7afe8d7`）。本轮未改动任何字体链路代码，未触碰「文件 → 选项」结构。
+
+### Added
+- **表格字段真源（P0-1）**：表格级 tableWidth/tableAlign/indentLeftPt/textWrap、行级 rowHeightPt/rowHeightRule/allowBreakAcrossPages/headerRepeat、单元格级 verticalAlign/altTitle/altDescription/textDirection、colspan/rowspan/colwidth。`src/editor/tableModel.ts` 纯模型变换层（虚拟网格重建）：合并区域（Word 语义拼段）、拆分单元格（列数/行数/拆分前合并；段落按阅读顺序分散，拆分合并格可还原原状）、删除单元格四模式（左移/上移/整行/整列）、拆分表格、分布行/列、字段收集。
+- **表格完整形式序列化与可编辑反解析**：`table.header(..., repeat: false)`、`table.cell(colspan:, rowspan:, width:, align:)`、`columns` 数组（px/pt 显式列宽）、`width` 表格宽度、`rows` 行高数组、`#align(center/right, table(...))` 对齐包装、`#pad(left: Npt, ...)` 左缩进；单元格内容多块（多段落/嵌套表格/列表）递归还原；外部含表头/合并单元格的表格可编辑还原（不再降级 verbatimBlock）；函数计算列宽等仍 verbatimBlock 原样保留。无表头无字段的简单表保持 v0.1.8 紧凑形式。
+- **表格属性对话框（P0-2）**：表格/行/列/单元格/替代文字 五页签（`TablePropertiesDialog`），「上一行/下一行/前一列/后一列」页内导航，确定才写模型、操作进撤销栈；边框和底纹/定位/选项(O) 子对话框禁用+「暂未实现」（留 W3-2）；入口：表布局「属性」+ 右键「表格属性(R)…」。
+- **插入入口（P0-3）**：插入 → 表格下拉（8×10 网格选择器 `InsertTableGrid` + 「插入表格(I)…」对话框 `InsertTableDialogEx`：列数/行数/自动调整三选一（固定列宽[自动/数值]→显式 px 列宽、根据内容→auto、根据窗口→表宽 100%）+「为新表格记忆此尺寸」存应用设置（TS Settings + Rust `table_insert_*` serde default，不进 `.typz`）；绘制表格/文本转表格/Excel/快速表格禁用+说明。
+- **上下文选项卡与右键菜单（P0-3）**：光标进表格出现「表设计」「表布局」（`selection.inTable` 驱动，离开自动收起）；表设计占位禁用（W3-2）；表布局实现 选择（单元格/行/列/表格，CellSelection）/查看网格线/属性/定向插入行列/删除单元格对话框（右移/下移/整行/整列）/合并/拆分单元格/拆分表格/自动调整三式/行高/分布行/分布列/九宫格对齐/文字方向/重复标题行；排序/转换为文本/公式 fx 禁用。表格内右键菜单（`TableContextMenu`）：插入(I)▸/删除单元格(D)…/拆分单元格(P)…/合并/边框样式(B)▸禁用/文字方向(X)/表格属性(R)…/链接(I)▸/新建批注(M)。不做浮动迷你工具栏与第三方加载项。
+- **编辑器命令层 `src/editor/tableOps.ts`**：CellSelection 矩形 → 纯模型变换 → schema.nodeFromJSON 写回（默认进撤销栈）；行/单元格属性批量设置、列宽按列设置、表格属性快照与应用、自动调整、拆分表格。
+- **TipTap 扩展字段真源**：`TypDocTable/TableRow/TableCell/TableHeader` 注册 Word 对标 attrs（含 parseHTML/renderHTML），`TypDocTableView` 渲染对齐/宽度/缩进（attrs 变化重建视图）。
+- **幂等夹具 4 组新增（共 17）**：合并单元格+列宽行高+表格对齐、单元格多段+嵌套表格 2 层、表头不重复+替代文字、无表头紧凑表+固定行高+左缩进。verify-core 新增 §33（合并/拆分/删格/拆表/分布纯变换 + 完整形式往返逐值一致 + sidecar 字段边界 + 嵌套往返），verify-dom 新增 82 项（上下文选项卡/下拉/对话框/命令层接线），共 310 项。
+- **校准（P0-4）**：Rust `BaselineMetric` 增加 `xPt`（行首最左文字 x）；`extractLayoutMetrics` 输出 `headingSizes`（≤3 级标题字号/行高/段前后）与 `listItemGapPt`，段后距只统计正文-正文间隙；`buildLayoutCssVars` 输出 `--td-h1/2/3-size/-line-height/-above/-below`、`--td-list-item-gap`；CSS 标题消费实测变量（回退 v0.1.8 倍数常量）、列表按 Typst 紧排校准（li>p margin 0、ul/ol margin 承担段距、嵌套 ul margin 0）、表格 margin 走段距变量/单元格字号继承/实测 padding 2px；`measure-layout.mjs` 表格统一「同基线合并」口径并修正嵌套列表样本 HTML。
+- **实测收敛**：标题/列表样本最大偏差 100.10px → **6.75px**；表格（统一口径）59.32px → **5.46px**；纯文本恒定偏移 3.36px 不变（#41）。残差如实记录 tech-debt #42/#42a/#42c，未用魔法系数。
+
+### Fixed
+- 反解析器两处结构缺陷：表头行后行号双重递增导致整表错位；单元格列宽在有 columns 数组时被误删。修复后完整形式往返幂等且模型逐值一致（verify-core §33.7）。
+- `parseTypstTable` 外部表判定收紧：`columns` 必须为首个参数，其余顺序视为外部表降级 verbatimBlock（不静默丢内容）。
+
+### Notes
+- Typst 无原生对应项（替代文字/跨页断行/文字环绕/文字方向）仅随 `.typz` state.json 保存；`rows` 行高 min/fixed 在 `.typ` 中同为固定高度；fr/% 列宽往返记为 auto（tech-debt #42b）。
+- 本轮明确不做：W3-2 表格样式层全部（禁用+说明占位）、字体嵌入/分发保真（W5 第一条，含产品口径）、字体嵌入设置页（待用户截图后单独出提示词）、分页线占位（#44 待确认）。
+
 ## 0.1.8 (2026-12-31)
 
 地基版：往返保真加固 + 自动化回归体系 + 测量驱动布局；不加新功能、不改 `.typz` 格式、不改配色/圆角/阴影/图标/控件尺寸/Ribbon 分组。基线 `v0.1.7`（`2dfe13a`）。
