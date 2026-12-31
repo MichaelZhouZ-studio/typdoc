@@ -57,7 +57,7 @@ import type {
 } from '../editor/typstModel';
 import { applyStyleToEditor, findStyle, makeCustomStyleId, parseCustomStyles, serializeCustomStyles } from '../editor/styles';
 import type { StyleDef } from '../editor/styles';
-import { caretPageFromOffset, parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
+import { buildPageFrames, caretPageFromOffset, parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
 import type { RenderStageMode } from '../editor/pageGeometry';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
@@ -189,10 +189,9 @@ export function EditorPage({
   // 右侧面板默认 280px，可拖拽调宽、可关闭；窄窗时由 CSS 收缩而不自动折叠
   const [sideWidth, setSideWidth] = useState(280);
   const [showTrackBar, setShowTrackBar] = useState(true);
-  // 阶段 B：真实 Typst 渲染校准（底图叠影 / 分页视图 / 关闭）与网格
+  // 真实排版：分页预览（只读，独立视图）/ 编辑态（单层 HTML，不叠加任何真实排版层）；默认编辑态
   const [renderPages, setRenderPages] = useState<PageRender[]>([]);
-  const [renderMode, setRenderMode] = useState<RenderStageMode>('underlay');
-  const [renderOpacity, setRenderOpacity] = useState(45);
+  const [renderMode, setRenderMode] = useState<RenderStageMode>('off');
   const [renderElapsedMs, setRenderElapsedMs] = useState(0);
   const [renderTruncated, setRenderTruncated] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
@@ -255,6 +254,12 @@ export function EditorPage({
     () => resolvePaperGeometry(renderPages, pageLayout, pageCount),
     [renderPages, pageLayout, pageCount],
   );
+  const pagesMode = renderMode === 'pages';
+  // 分页预览层总高度（多页 + 页间距），仅用于撑开滚动区域
+  const previewLayerHeight = useMemo(() => {
+    if (!pagesMode || renderPages.length === 0) return 0;
+    return buildPageFrames(renderPages, 100).reduce((sum, f) => sum + f.heightPx + 24, 0);
+  }, [pagesMode, renderPages]);
   const designId = useMemo(() => designFromPreamble(preamble), [preamble]);
   const customStyles = useMemo<StyleDef[]>(() => parseCustomStyles(preamble), [preamble]);
   const customStylesRef = useRef<StyleDef[]>([]);
@@ -536,8 +541,9 @@ export function EditorPage({
 
   useEffect(() => {
     trackChangesRef.current.enabled = mode === 'review';
-    editorRef.current?.setEditable(mode !== 'view');
-  }, [mode]);
+    // 分页预览为只读独立视图：预览期间编辑层不可编辑，返回编辑后恢复
+    editorRef.current?.setEditable(mode !== 'view' && renderMode !== 'pages');
+  }, [mode, renderMode, editorInstance]);
 
   useEffect(() => {
     onStats?.({ pageCount, wordCount });
@@ -1366,8 +1372,6 @@ export function EditorPage({
         onNotify={onNotify}
         renderMode={renderMode}
         onRenderModeChange={setRenderMode}
-        renderOpacity={renderOpacity}
-        onRenderOpacityChange={setRenderOpacity}
         showGrid={showGrid}
         onToggleGrid={() => setShowGrid((v) => !v)}
         designId={designId}
@@ -1444,30 +1448,33 @@ export function EditorPage({
               <span style={{ marginLeft: 72 }}>10 cm</span>
             </div>
           )}
-          {renderMode !== 'off' && renderPages.length > 0 && (
-            <div className="stageb-banner" role="status" aria-label="阶段 B 真实渲染状态">
+          {renderPages.length > 0 && (
+            <div className="stageb-banner" role="status" aria-label="真实排版状态">
               <span>
-                阶段 B 原型 · 真实 Typst 渲染校准：{renderMode === 'underlay' ? '底图叠影' : '分页视图'} · {renderPages.length} 页
-                {renderTruncated ? `（共 ${pageCount} 页，仅渲染前 ${renderPages.length} 页）` : ''} · {renderElapsedMs}ms
+                真实排版校准 · {renderPages.length} 页 · {renderElapsedMs}ms
+                {renderTruncated ? `（共 ${pageCount} 页，仅渲染前 ${renderPages.length} 页）` : ''}
                 {paperGeometry.calibrated ? ' · 画布几何已按真实页面校准' : ''}
                 {' · '}光标约在第 {caretPage} 页
               </span>
-              <button type="button" className="track-bar-btn" onClick={() => setRenderMode('off')}>关闭底图</button>
+              {pagesMode && (
+                <button type="button" className="track-bar-btn" onClick={() => setRenderMode('off')}>返回编辑</button>
+              )}
             </div>
           )}
           <div className="canvas-scroll" ref={canvasScrollRef}>
             <div
-              className={`stage${showGrid ? ' show-grid' : ''}${renderMode === 'underlay' && renderPages.length > 0 ? ' stage-underlay' : ''}`}
+              className={`stage${showGrid ? ' show-grid' : ''}`}
               style={{
                 width: `${paperGeometry.widthPx}px`,
                 transform: `scale(${zoom / 100})`,
+                ...(pagesMode && previewLayerHeight > 0 ? { minHeight: `${previewLayerHeight}px` } : {}),
               }}
             >
-              {renderPages.length > 0 && (
-                <PageRenderLayer pages={renderPages} mode={renderMode} opacity={renderOpacity} zoom={100} />
+              {pagesMode && renderPages.length > 0 && (
+                <PageRenderLayer pages={renderPages} />
               )}
               <div
-                className={`paper${renderMode === 'pages' && renderPages.length > 0 ? ' is-hidden' : ''}`}
+                className={`paper${pagesMode && renderPages.length > 0 ? ' is-hidden' : ''}`}
                 data-calibrated={paperGeometry.calibrated ? 'true' : 'false'}
                 data-render-mode={renderMode}
                 style={{
@@ -1500,10 +1507,10 @@ export function EditorPage({
                 <button
                   type="button"
                   className="w-status-btn"
-                  title="阶段 B 真实渲染模式：底图叠影 → 分页视图 → 关闭"
-                  onClick={() => setRenderMode((m) => (m === 'underlay' ? 'pages' : m === 'pages' ? 'off' : 'underlay'))}
+                  title="真实排版预览：分页预览 / 关闭（返回编辑）"
+                  onClick={() => setRenderMode((m) => (m === 'pages' ? 'off' : 'pages'))}
                 >
-                  真实渲染 · {renderMode === 'underlay' ? '叠影' : renderMode === 'pages' ? '分页' : '关'}
+                  分页预览 · {pagesMode ? '开' : '关'}
                 </button>
                 <button type="button" className="w-status-btn" onClick={toggleFullscreen} title={fullscreen ? '退出专注模式' : '专注模式'}>
                   <WordIcon name="focus" size={13} /> 专注

@@ -58,8 +58,6 @@ interface RibbonProps {
   /** v0.1.5 阶段 B 真实渲染校准 */
   renderMode: RenderStageMode;
   onRenderModeChange: (mode: RenderStageMode) => void;
-  renderOpacity: number;
-  onRenderOpacityChange: (opacity: number) => void;
   showGrid: boolean;
   onToggleGrid: () => void;
   /** 设计 / 布局预设 */
@@ -892,23 +890,8 @@ export function Ribbon(props: RibbonProps) {
             </WGroup>
             <WGroup name="真实渲染（阶段 B 原型）">
               <div className="w-insert-row">
-                <WIconButton icon="edit" label="底图叠影" title="真实 Typst 渲染页垫在编辑层下方（可调透明度）" active={props.renderMode === 'underlay'} onClick={() => props.onRenderModeChange('underlay')} small />
-                <WIconButton icon="eye" label="分页视图" title="只显示真实 Typst 渲染页面（隐藏编辑层，只读）" active={props.renderMode === 'pages'} onClick={() => props.onRenderModeChange('pages')} small />
-                <WIconButton icon="close" label="关闭底图" title="关闭真实渲染层（回到 CSS 模拟画布）" active={props.renderMode === 'off'} onClick={() => props.onRenderModeChange('off')} small />
-                <label className="w-opacity-slider" title="真实渲染底图透明度">
-                  <span>底图</span>
-                  <input
-                    type="range"
-                    min={10}
-                    max={90}
-                    step={5}
-                    value={props.renderOpacity}
-                    aria-label="真实渲染底图透明度"
-                    disabled={props.renderMode !== 'underlay'}
-                    onChange={(e) => props.onRenderOpacityChange(Number(e.target.value))}
-                  />
-                  <span>{props.renderOpacity}%</span>
-                </label>
+                <WIconButton icon="eye" label="分页预览" title="只读分页预览：仅显示 Typst 真实排版页面（与编辑态互斥）" active={props.renderMode === 'pages'} onClick={() => props.onRenderModeChange('pages')} small />
+                <WIconButton icon="close" label="关闭" title="关闭分页预览，回到单层编辑视图" active={props.renderMode === 'off'} onClick={() => props.onRenderModeChange('off')} small />
               </div>
             </WGroup>
             <WGroup name="缩放">

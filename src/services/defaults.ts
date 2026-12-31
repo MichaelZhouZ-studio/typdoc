@@ -1,6 +1,6 @@
 import type { Settings } from './types';
 
-export const APP_VERSION = '0.1.6';
+export const APP_VERSION = '0.1.7';
 export const APP_AUTHOR = 'Zhou Michael';
 export const LICENSE_NAME = 'BSL 1.1 + 保留署名条款';
 export const SETTINGS_STORAGE_KEY = 'typdoc.settings.v1';

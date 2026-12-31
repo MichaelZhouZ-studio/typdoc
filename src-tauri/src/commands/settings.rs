@@ -224,7 +224,27 @@ pub fn get_shortcuts() -> Vec<ShortcutItem> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_settings_paper;
+    use super::{default_typst_source, normalize_settings_paper};
+    use crate::models::Settings;
+
+    #[test]
+    fn default_source_has_single_title_and_no_test_residue() {
+        let settings = Settings {
+            default_font: "DengXian".into(),
+            default_font_size_arg: 5.0,
+            paper: "a4".into(),
+            margin_x: 2.5,
+            margin_y: 2.5,
+            ..Settings::default()
+        };
+        let src = default_typst_source("未命名 9", &settings);
+        assert_eq!(src.lines().filter(|l| l.starts_with("= ")).count(), 1, "新建模板标题行恒为 1（单一真源）");
+        assert!(src.contains("= 未命名 9"), "新建模板应包含未命名标题");
+        assert_eq!(src.matches("在这里开始输入正文。").count(), 1, "新建模板只有一处正文占位");
+        for kw in ["Z1", "Z2", "W1", "W2", "验收", "测试表格", "#table("] {
+            assert!(!src.contains(kw), "默认模板不得包含测试残留：{kw}");
+        }
+    }
 
     #[test]
     fn normalize_settings_paper_maps_legacy_typst_names() {

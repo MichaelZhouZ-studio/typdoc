@@ -511,17 +511,6 @@
   font-size: 11px;
   color: var(--muted);
 }
-.w-opacity-slider {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.w-opacity-slider input {
-  width: 70px;
-}
-
 /* ================= v0.1.6：样式库展开菜单 / 页眉页脚下拉 / 文本框下拉 / 目录 / 页面设置 ================= */
 .w-menu-scrim { position: fixed; inset: 0; z-index: 40; background: transparent; }
 .w-ribbon-group, .w-style-gallery-wrap, .w-dropdown-anchor { position: relative; overflow: visible; }

@@ -224,7 +224,7 @@ assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-hei
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
 assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
-assert.equal(tauriConf.version, '0.1.6');
+assert.equal(tauriConf.version, '0.1.7');
 
 // 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
 const newDocSource = [
@@ -580,7 +580,7 @@ assert.ok(/model\?: unknown/.test(typesSrc), 'SidecarData 需声明 model 快照
 
 // 21.10 构建磁盘纪律：prebuild 守卫、清理过期哈希目录与空间阈值检查存在
 const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-assert.equal(pkg.version, '0.1.6', 'package.json 版本应为 0.1.6');
+assert.equal(pkg.version, '0.1.7', 'package.json 版本应为 0.1.7');
 assert.equal(pkg.scripts.prebuild, 'node scripts/build-guard.mjs', 'npm run build 前必须运行磁盘守卫');
 const guardSrc = readFileSync(fileURLToPath(new URL('../scripts/build-guard.mjs', import.meta.url)), 'utf8');
 for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfsSync', 'rmSync', 'process.exit(1)']) {
@@ -709,9 +709,7 @@ const frames = geo.buildPageFrames([{ index: 0, svg: '<svg/>', widthPt: 595.28, 
 assert.equal(frames.length, 1);
 assert.equal(frames[0].widthPx, 397, '50% 缩放宽度应为 397px');
 assert.equal(frames[0].svg, '<svg/>');
-assert.equal(geo.clampRenderOpacity(5), 10);
-assert.equal(geo.clampRenderOpacity(200), 90);
-assert.equal(geo.clampRenderOpacity(45), 45);
+assert.equal(typeof geo.clampRenderOpacity, 'undefined', 'v0.1.7 已移除底图透明度函数（底图叠影架构性删除）');
 assert.equal(geo.parsePageLayout(['#set page(paper: "a4", flipped: true, margin: (x: 2cm, y: 2cm))']).flipped, true);
 assert.equal(geo.parsePageLayout(['#set page(paper: "a4", columns: 2, margin: (x: 2cm, y: 2cm))']).columns, 2);
 
@@ -788,9 +786,10 @@ for (const token of ['compilePages', 'PageRenderLayer', 'stageb-banner', 'paperG
 assert.ok(editorSrc3.includes('.compilePages('), 'EditorPage 必须调用 compilePages');
 assert.ok(editorSrc3.includes('保留上次成功'), '真实渲染失败需保留上次结果');
 const ribbonSrc3 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
-for (const token of ['底图叠影', '分页视图', '关闭底图', '文档主题', '页面设置', '页边距', '分栏', '参考文献', '交叉引用', 'OfficePLUS', 'AxMath', 'PDF 工具箱', '快速上手', '反馈问题']) {
+for (const token of ['分页预览', '关闭', '文档主题', '页面设置', '页边距', '分栏', '参考文献', '交叉引用', 'OfficePLUS', 'AxMath', 'PDF 工具箱', '快速上手', '反馈问题']) {
   assert.ok(ribbonSrc3.includes(token), `Ribbon 缺少 v0.1.5 内容：${token}`);
 }
+assert.ok(!ribbonSrc3.includes('底图叠影') && !ribbonSrc3.includes('底图透明度') && !ribbonSrc3.includes('renderOpacity'), 'v0.1.7 视图页签不得再含底图叠影 / 透明度滑块');
 const kernelSrc = readFileSync(fileURLToPath(new URL('../src/editor/EditorKernel.ts', import.meta.url)), 'utf8');
 assert.ok(kernelSrc.includes('handlePaste') && kernelSrc.includes('onPasteImage'), '编辑器需支持粘贴图片');
 const engineRs = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/typst_engine.rs', import.meta.url)), 'utf8');
@@ -1050,4 +1049,126 @@ assert.ok(tauriSrcV16.includes("invoke<string | null>('take_pending_open')"), 't
 const mockSrcV16 = readFileSync(fileURLToPath(new URL('../src/services/mockAdapter.ts', import.meta.url)), 'utf8');
 assert.ok(mockSrcV16.includes('takePendingOpen'), 'mockAdapter 需实现 takePendingOpen');
 
-console.log('verify-core: 26/26 PASS (含 v0.1.6 主题双跟随/页眉页脚/页面设置/文本框/目录/图表引用/样式定义/阶段B收尾/技术债)');
+
+// ===== 27. v0.1.7 P0-1：彻底删除底图叠影（编辑态永远单层 HTML；分页预览为互斥只读视图） =====
+const ribbonSrcV17 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+const pageLayerSrcV17 = readFileSync(fileURLToPath(new URL('../src/components/PageRenderLayer.tsx', import.meta.url)), 'utf8');
+const pageGeoSrcV17 = readFileSync(fileURLToPath(new URL('../src/editor/pageGeometry.ts', import.meta.url)), 'utf8');
+const editorSrcV17 = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+const globalCssV17 = readFileSync(fileURLToPath(new URL('../src/styles/global.css', import.meta.url)), 'utf8');
+const wordCssV17 = readFileSync(fileURLToPath(new URL('../src/styles/word-ui.css', import.meta.url)), 'utf8');
+
+assert.ok(!ribbonSrcV17.includes('底图叠影') && !ribbonSrcV17.includes('底图透明度') && !ribbonSrcV17.includes('renderOpacity'), 'Ribbon 不得再含底图叠影与透明度控件');
+assert.ok(!ribbonSrcV17.includes('分页视图') && !ribbonSrcV17.includes('关闭底图'), 'Ribbon 旧三项文案应已替换为 分页预览 / 关闭');
+assert.ok(ribbonSrcV17.includes('label="分页预览"') && ribbonSrcV17.includes('label="关闭"'), '视图页签只保留 分页预览 / 关闭 两项');
+assert.ok(!ribbonSrcV17.includes('type="range"'), 'Ribbon 不得再含透明度滑块');
+assert.ok(!pageLayerSrcV17.includes('underlay') && !pageLayerSrcV17.toLowerCase().includes('opacity'), 'PageRenderLayer 不得再含叠影模式或透明度');
+assert.ok(!pageGeoSrcV17.includes('clampRenderOpacity') && !pageGeoSrcV17.includes("'underlay'"), 'pageGeometry 不得再含 underlay / clampRenderOpacity');
+assert.ok(!editorSrcV17.includes('stage-underlay') && !editorSrcV17.includes('renderOpacity') && !editorSrcV17.includes('底图叠影'), 'EditorPage 不得再含底图叠影相关 state / 类名 / 文案');
+assert.ok(!editorSrcV17.includes('叠影'), 'EditorPage 不得再出现叠影文案');
+assert.ok(editorSrcV17.includes("useState<RenderStageMode>('off')"), '编辑态默认关闭真实排版层（单层 HTML）');
+assert.equal((editorSrcV17.match(/<PageRenderLayer/g) ?? []).length, 1, 'PageRenderLayer 只应保留一个入口');
+assert.ok(editorSrcV17.includes('pagesMode && renderPages.length > 0 && (\n                <PageRenderLayer pages={renderPages} />'), '分页预览层仅在 pages 互斥视图渲染，编辑态不渲染');
+assert.ok(editorSrcV17.includes('真实排版校准 · {renderPages.length} 页 · {renderElapsedMs}ms'), '顶部细条文案应为 真实排版校准 · N 页 · Xms');
+assert.ok(editorSrcV17.includes('返回编辑'), '分页预览必须有明确的返回编辑入口');
+assert.ok(editorSrcV17.includes('setEditable(mode !== \'view\' && renderMode !== \'pages\')'), '分页预览期间编辑层不可编辑');
+assert.ok(editorSrcV17.includes('className={`paper${pagesMode && renderPages.length > 0 ? \' is-hidden\' : \'\'}`}'), '分页预览与编辑层互斥（编辑纸隐藏）');
+assert.ok(!globalCssV17.includes('stage-underlay'), '底图叠影 CSS 类应已删除');
+assert.ok(!wordCssV17.includes('w-opacity-slider'), '透明度滑块 CSS 应已删除');
+assert.ok(globalCssV17.includes('.page-render-layer') && globalCssV17.includes('.page-render-frame') && globalCssV17.includes('.paper.is-hidden'), '分页预览样式保留');
+// 必须保留的 v0.1.6 成果
+assert.ok(editorSrcV17.includes('compilePages(source, doc.assetsDir)'), '单次 compilePages 复用必须保留');
+assert.ok(editorSrcV17.includes('pageSvgs={renderPages.map((p) => p.svg)}'), '导航页面缩略图真实 SVG 必须保留');
+assert.ok(editorSrcV17.includes('<SidePanel'), '右侧编译结果面板必须保留');
+assert.ok(editorSrcV17.includes('caretPageFromOffset') && editorSrcV17.includes('第 {caretPage}/{pageCount} 页'), '光标页估算与状态栏页码必须保留');
+assert.ok(editorSrcV17.includes('保留上次成功') || editorSrcV17.includes('失败时保留上次成功'), '编译失败保留上次成功渲染的逻辑必须保留');
+// 不允许任何形式的真实渲染叠加层
+assert.ok(!/opacity\s*[:=]\s*(0?\.\d+|0)\b/.test(editorSrcV17), 'EditorPage 不得出现低透明度覆盖层');
+assert.ok(!editorSrcV17.includes('<PageRenderLayer') || editorSrcV17.indexOf('pagesMode && renderPages.length > 0 && (\n                <PageRenderLayer') > 0, 'PageRenderLayer 仅在分页预览分支');
+
+// ===== 28. v0.1.7 P0-2：重复标题 / 重复正文（单一真源，标题节点恒为 1） =====
+const topHeadings = (d) => (d.content ?? []).filter((n) => n.type === 'heading');
+const headingText = (h) => (h.content ?? []).map((c) => c.text ?? '').join('');
+const headingLines = (src) => src.split('\n').filter((l) => /^=\s+/.test(l));
+const blankSettings = { ...defaultsMod.DEFAULT_SETTINGS };
+const blankSource = defaultsMod.buildDefaultTypstSource('未命名 7', blankSettings);
+const blankParsed = model.parseTypstToModel(blankSource);
+assert.equal(topHeadings(blankParsed.doc).length, 1, '新建空白文档顶层标题节点数量恒为 1');
+assert.equal(headingText(topHeadings(blankParsed.doc)[0]), '未命名 7', '新建空白文档标题文字应为 未命名 7');
+
+// 新建 → 输入内容 → 保存（序列化 + model 快照）→ 重开
+const typedDoc = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '未命名 7' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: '第一段正文。' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: '第二段正文。' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: '第三段正文。' }] },
+  ],
+};
+const typedSource = model.serializeModelToTypst(blankParsed.preamble, typedDoc);
+assert.equal(headingLines(typedSource).length, 1, '序列化 main.typ 的标题行数量恒为 1');
+const savedSidecar = { version: 1, comments: [], suggestions: [], editorState: { mode: 'edit' }, model: typedDoc };
+const reopenedV17 = model.restoreModelFromSidecar(typedSource, savedSidecar);
+assert.equal(reopenedV17.fromState, true, '有 model 快照时以 model 为准');
+assert.equal(topHeadings(reopenedV17.doc).length, 1, '保存 → 重开后顶层标题节点数量恒为 1');
+assert.equal(typedSource.split('第一段正文。').length - 1, 1, '保存 → 重开正文段落不得重复');
+assert.equal((model.serializeModelToTypst(reopenedV17.preamble, reopenedV17.doc).match(/^= 未命名 7$/gm) ?? []).length, 1, '重开再保存标题行仍为 1');
+
+// 草稿恢复：主路径（state.json model）与兜底路径（仅 main.typ 解析）
+const draftSidecar = { version: 1, comments: [], suggestions: [], editorState: { mode: 'edit' }, model: typedDoc };
+const draftRestored = model.restoreModelFromSidecar(typedSource, draftSidecar);
+assert.equal(topHeadings(draftRestored.doc).length, 1, '草稿恢复（model 快照）顶层标题节点数量恒为 1');
+assert.equal(draftRestored.doc.content.filter((n) => n.type === 'paragraph').length, 3, '草稿恢复后段落数量应为 3（不得追加副本）');
+const draftFallback = model.restoreModelFromSidecar(typedSource, null);
+assert.equal(draftFallback.fromState, false, '无 model 时走 main.typ 兜底解析');
+assert.equal(topHeadings(draftFallback.doc).length, 1, '草稿恢复（main.typ 兜底）顶层标题节点数量恒为 1');
+assert.equal(draftFallback.doc.content.filter((n) => n.type === 'paragraph').length, 3, '草稿兜底恢复段落数量应为 3');
+
+// v0.1.5 及更早的 .typz（无 model 快照，仅 main.typ）
+const legacySource = [
+  '#import "@preview/pointless-size:0.1.3": zh, zihao',
+  '#set document(title: "旧文档")',
+  '#set page(paper: "a4", margin: (x: 2.5cm, y: 2.5cm))',
+  '',
+  '= 旧文档',
+  '',
+  '旧版正文。',
+  '',
+].join('\n');
+const legacyRestored = model.restoreModelFromSidecar(legacySource, { version: 1 });
+assert.equal(legacyRestored.fromState, false);
+assert.equal(topHeadings(legacyRestored.doc).length, 1, '旧 .typz 顶层标题节点数量恒为 1');
+assert.equal((model.serializeModelToTypst(legacyRestored.preamble, legacyRestored.doc).match(/^= 旧文档$/gm) ?? []).length, 1, '旧 .typz 重存标题行恒为 1');
+
+// 单一真源优先级：main.typ 与 model 同时含标题时，正文/标题只以 model 为准且只渲染一份
+const conflictModel = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '模型标题' }] }] };
+const conflictRestored = model.restoreModelFromSidecar(legacySource, { model: conflictModel });
+assert.equal(topHeadings(conflictRestored.doc).length, 1, 'model 与 main.typ 同时有标题时只渲染 model 一份');
+assert.equal(headingText(topHeadings(conflictRestored.doc)[0]), '模型标题', '有 model 快照时正文标题以 model 为准（main.typ 只提供 preamble）');
+assert.equal(model.serializeModelToTypst(conflictRestored.preamble, conflictRestored.doc).includes('= 旧文档'), false, 'main.typ 的正文标题不得再被渲染一次');
+
+// ===== 29. v0.1.7 P0-3：清除测试内容残留（新建空白文档严格只有标题 + 正文占位） =====
+const blankSerialized = model.serializeModelToTypst(blankParsed.preamble, blankParsed.doc);
+for (const kw of ['Z1', 'Z2', 'W1', 'W2', '验收', '测试表格']) {
+  assert.ok(!blankSerialized.includes(kw), `新建文档序列化不得包含残留关键词：${kw}`);
+  assert.ok(!blankSource.includes(kw), `默认模板不得包含残留关键词：${kw}`);
+}
+assert.deepEqual(blankParsed.doc.content.map((n) => n.type), ['heading', 'paragraph'], '新建空白文档顶层只允许标题与正文占位两个节点');
+assert.equal(blankParsed.doc.content.some((n) => n.type === 'table'), false, '新建空白文档不得含表格节点');
+assert.equal((blankSource.match(/在这里开始输入正文。/g) ?? []).length, 1, '新建文档只有一处正文占位');
+assert.ok(blankSource.includes('= 未命名 7') && blankSource.includes('在这里开始输入正文。'), '新建文档只含标题与正文占位');
+const defaultsSrcV17 = readFileSync(fileURLToPath(new URL('../src/services/defaults.ts', import.meta.url)), 'utf8');
+const settingsRsV17 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/settings.rs', import.meta.url)), 'utf8');
+const draftsRsV17 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/drafts.rs', import.meta.url)), 'utf8');
+const settingsTemplateV17 = settingsRsV17.split('#[cfg(test)]')[0];
+for (const kw of ['Z1', 'Z2', 'W1', 'W2', '验收', '测试表格']) {
+  assert.ok(!defaultsSrcV17.includes(kw), `前端默认模板源码不得包含测试残留：${kw}`);
+  assert.ok(!settingsTemplateV17.includes(kw), `Rust 默认模板源码不得包含测试残留：${kw}`);
+}
+assert.ok(draftsRsV17.includes('draft_ignore_marker') && draftsRsV17.includes('dismiss_all_drafts') && draftsRsV17.includes('is_draft_ignored'), '草稿稍后处理忽略标记逻辑（v0.1.4）必须保留');
+assert.ok(draftsRsV17.includes("join(\"dismissed\")") || draftsRsV17.includes("join(\"dismissed\")"), '忽略标记文件名保持 dismissed');
+assert.ok(draftsRsV17.includes('out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at))'), '草稿列表按最近修改时间排序（只优先提示最近草稿）');
+
+console.log('verify-core: 29/29 PASS (含 v0.1.7 去底图叠影/标题单一真源/测试残留清除 + v0.1.6 主题/UI复刻/阶段B收尾)');
+

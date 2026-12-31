@@ -22,8 +22,10 @@ import { NavigationPanel, SidePanel } from './src/components/EditorSidePanels.ts
 import { PageRenderLayer } from './src/components/PageRenderLayer.tsx';
 import { ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog } from './src/components/WordFeatureDialogs.tsx';
 import { CrossReferenceDialog } from './src/components/InsertDialogs.tsx';
-import { defaultHeaderFooter, defaultPageSetup } from './src/editor/typstModel.ts';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup };
+import { defaultHeaderFooter, defaultPageSetup, parseTypstToModel } from './src/editor/typstModel.ts';
+import { EditorPage } from './src/pages/EditorPage.tsx';
+import { buildDefaultTypstSource, DEFAULT_SETTINGS } from './src/services/defaults.ts';
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS };
 `;
 
 const out = buildSync({
@@ -38,7 +40,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -60,7 +62,7 @@ const ribbonProps = {
   onInsertImage: noop, onInsertLink: noop, onInsertTable: noop, onFind: noop, onReplace: noop,
   onPrint: noop, onExportPdf: noop, onSave: noop, onSaveAs: noop, onBack: noop,
   onOpenBackstage: noop, onNotify: noop,
-  renderMode: 'underlay', onRenderModeChange: noop, renderOpacity: 45, onRenderOpacityChange: noop,
+  renderMode: 'off', onRenderModeChange: noop,
   showGrid: false, onToggleGrid: noop, designId: 'classic', onApplyDesign: noop, onApplyLayout: noop,
   onInsertMath: noop, onInsertFootnote: noop, onInsertToc: noop, onInsertPageBreak: noop,
   onInsertCrossRef: noop, onInsertBibliography: noop, onImageWidth: noop, onImageCaption: noop,
@@ -112,9 +114,11 @@ for (const g of ['表格', '插图与对象', '页面与引用', '加载项（�
 for (const b of ['公式', '脚注', '链接', '交叉引用', '目录', '分页符', '参考文献']) ok(insert.includes(`aria-label="${b}"`), `插入选项卡缺少点亮按钮：${b}`);
 ok(disabledWith(insert, 'title="尚未实现：第三方加载项，仅保留入口"'), '第三方加载项只留禁用入口');
 const view = renderRibbon({ tab: 'view' });
-for (const g of ['导航面板', '标尺', '网格', '编译结果', '全屏', '底图叠影', '分页视图', '关闭底图', '缩小', '放大']) ok(view.includes(`aria-label="${g}"`), `视图选项卡缺少：${g}`);
-ok(view.includes('真实渲染（阶段 B 原型）'), '视图选项卡应有阶段 B 真实渲染分组');
-ok(view.includes('type="range"') && view.includes('底图透明度'), '视图选项卡应有底图透明度滑块');
+for (const g of ['导航面板', '标尺', '网格', '编译结果', '全屏', '分页预览', '关闭', '缩小', '放大']) ok(view.includes(`aria-label="${g}"`), `视图选项卡缺少：${g}`);
+ok(view.includes('真实渲染（阶段 B 原型）'), '视图选项卡应有真实渲染分组');
+ok(!view.includes('底图叠影') && !view.includes('底图透明度'), '视图选项卡不得再含底图叠影与透明度滑块文案');
+ok(!view.includes('分页视图') && !view.includes('关闭底图'), '视图选项卡旧三项文案应已替换为 分页预览 / 关闭');
+ok(!/<input[^>]*type="range"/.test(view), '视图选项卡不得再含透明度 range 滑块');
 const designTab = renderRibbon({ tab: 'design' });
 for (const preset of ['经典蓝', '水墨', '松石绿', '朱砂', '紫藤']) ok(designTab.includes(`aria-label="${preset}"`), `设计选项卡缺少预设：${preset}`);
 const layoutTab = renderRibbon({ tab: 'layout' });
@@ -127,15 +131,14 @@ for (const b of ['快速上手', '快捷键', '项目文档', '反馈问题']) o
 // 阶段 B：真实渲染层按页渲染并显示模式/透明度
 const layer = renderToStaticMarkup(React.createElement(PageRenderLayer, {
   pages: [{ index: 0, svg: '<svg id="p0"></svg>', widthPt: 595.28, heightPt: 841.89 }, { index: 1, svg: '<svg id="p1"></svg>', widthPt: 595.28, heightPt: 841.89 }],
-  mode: 'underlay', opacity: 45, zoom: 100,
 }));
-ok(layer.includes('page-render-layer mode-underlay'), '真实渲染层应输出 underlay 模式容器');
-ok(layer.includes('data-page-count="2"') && layer.includes('<svg id="p0">') && layer.includes('<svg id="p1">'), '真实渲染层应按页输出 SVG');
-ok(layer.includes('opacity:0.45'), '底图叠影透明度应作用于渲染层');
+ok(layer.includes('page-render-layer'), '分页预览层应输出容器');
+ok(!layer.includes('mode-') && !layer.includes('opacity'), '分页预览层不得含叠影模式类或透明度样式');
+ok(layer.includes('data-page-count="2"') && layer.includes('<svg id="p0">') && layer.includes('<svg id="p1">'), '分页预览层应按页输出 SVG');
 ok(layer.includes('width:794px') && layer.includes('height:1123px'), '页面帧尺寸应来自真实 pt 几何（A4 → 794×1123px）');
-const layerPages = renderToStaticMarkup(React.createElement(PageRenderLayer, { pages: [{ index: 0, svg: '<svg/>', widthPt: 595.28, heightPt: 841.89 }], mode: 'pages', opacity: 45, zoom: 50 }));
-ok(layerPages.includes('mode-pages') && layerPages.includes('opacity:1') && layerPages.includes('width:397px'), '分页视图应 100% 不透明并按缩放输出尺寸');
-ok(renderToStaticMarkup(React.createElement(PageRenderLayer, { pages: [], mode: 'underlay', opacity: 45, zoom: 100 })) === '', '无真实渲染页时不输出层');
+const layerPages = renderToStaticMarkup(React.createElement(PageRenderLayer, { pages: [{ index: 0, svg: '<svg/>', widthPt: 595.28, heightPt: 841.89 }] }));
+ok(layerPages.includes('data-page-count="1"') && layerPages.includes('width:794px'), '单页分页预览应按真实几何输出');
+ok(renderToStaticMarkup(React.createElement(PageRenderLayer, { pages: [] })) === '', '无真实渲染页时不输出分页预览层');
 // 导航面板：页面缩略图使用真实渲染 SVG，回退为页码
 const navWithThumbs = renderToStaticMarkup(React.createElement(NavigationPanel, {
   tab: 'pages', onTabChange: noop, headings: [], pageCount: 2, searchQuery: '', onSearchChange: noop,
@@ -239,4 +242,37 @@ for (const t of ['交叉引用', '引用类型', '引用内容', '包括「见�
   ok(xrefHtml.includes(t), `交叉引用对话框缺：${t}`);
 }
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + 阶段 B 真实渲染层)`);
+
+// ---- v0.1.7：去底图叠影 / 新建空白文档无残留 / 编辑态单层 ----
+const blankSettingsV17 = { ...DEFAULT_SETTINGS };
+const blankSourceV17 = buildDefaultTypstSource('未命名 5', blankSettingsV17);
+const blankParsedV17 = parseTypstToModel(blankSourceV17);
+ok((blankParsedV17.doc.content ?? []).every((n) => n.type !== 'table'), '新建空白文档模型不含表格节点');
+ok(blankParsedV17.doc.content.length === 2 && blankParsedV17.doc.content[0].type === 'heading' && blankParsedV17.doc.content[1].type === 'paragraph', '新建空白文档模型只有标题与正文占位');
+for (const kw of ['Z1', 'Z2', 'W1', 'W2', '验收', '测试表格']) {
+  ok(!blankSourceV17.includes(kw), `新建默认源码不含测试残留：${kw}`);
+}
+const blankDocV17 = {
+  name: '未命名 5.typz', path: 'C:/typdoc-smoke/未命名 5.typz', format: 'typz',
+  content: blankSourceV17, modifiedAt: new Date().toISOString(), sidecar: null, assetsDir: null, isDraft: true,
+};
+const editorHtmlV17 = renderToStaticMarkup(React.createElement(EditorPage, {
+  doc: blankDocV17, settings: DEFAULT_SETTINGS, settingsVersion: 0, fonts: ['DengXian', 'SimSun'],
+  onRegisterGuard: noop, onSave: async () => {}, onSaveAs: async () => {}, onExportPdf: async () => {},
+  onBack: noop, onNewBlank: noop, onOpen: noop, onNotify: noop, onOpenBackstage: noop,
+}));
+ok(editorHtmlV17.includes('class="paper"') || editorHtmlV17.includes('class="paper '), '新建空白文档画布 .paper 存在');
+ok(!editorHtmlV17.includes('<table'), '新建后画布 DOM 中不存在 table 元素');
+ok(editorHtmlV17.includes('data-render-mode="off"'), '新建文档默认处于编辑态（renderMode=off，单层 HTML）');
+ok(!editorHtmlV17.includes('page-render-layer'), '编辑态画布 DOM 不渲染分页预览层（无双层叠加）');
+ok(!editorHtmlV17.includes('stage-underlay') && !editorHtmlV17.includes('w-opacity-slider'), '画布 DOM 不含底图叠影类与透明度滑块');
+ok(!editorHtmlV17.includes('底图叠影') && !editorHtmlV17.includes('叠影'), '画布 DOM 不含底图叠影文案');
+const viewV17 = renderRibbon({ tab: 'view', renderMode: 'pages' });
+ok(viewV17.includes('aria-label="分页预览"') && viewV17.includes('aria-label="关闭"'), '视图页签保留 分页预览 / 关闭 两项');
+ok(!viewV17.includes('aria-label="底图叠影"') && !viewV17.includes('aria-label="底图透明度"'), '视图页签不存在底图叠影与透明度控件');
+const layerNoModeV17 = renderToStaticMarkup(React.createElement(PageRenderLayer, {
+  pages: [{ index: 0, svg: '<svg id="only"></svg>', widthPt: 595.28, heightPt: 841.89 }],
+}));
+ok(layerNoModeV17.includes('aria-label="Typst 真实排版分页预览"') && !layerNoModeV17.includes('opacity'), '分页预览层为只读互斥视图且无叠影透明度');
+
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.7 去底图叠影/空白文档无残留/编辑态单层)`);

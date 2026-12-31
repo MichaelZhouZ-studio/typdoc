@@ -124,13 +124,13 @@ export function buildPageFrames(pages: PageRender[] | null | undefined, zoomPerc
   }));
 }
 
-export type RenderStageMode = 'underlay' | 'pages' | 'off';
-
-/** 真实渲染层透明度（百分数 10–90）：underlay 模式使用；pages/off 忽略。 */
-export function clampRenderOpacity(value: number): number {
-  if (!Number.isFinite(value)) return 45;
-  return Math.max(10, Math.min(90, Math.round(value)));
-}
+/**
+ * 真实排版预览视图状态（v0.1.7）：
+ * - 'pages'：只读分页预览（只显示 Typst 真实排版页面，隐藏编辑层，与编辑态互斥）
+ * - 'off'：编辑态（单层 HTML 画布，不渲染任何真实排版层）
+ * 早期「真实页面叠在编辑层下方」的底图方案因两套排版引擎不同源、无法对齐，已于 v0.1.7 移除。
+ */
+export type RenderStageMode = 'pages' | 'off';
 
 /**
  * 阶段 B 原型：光标/选区 Y 偏移（内容区 px）→ 第几页（1 起）。
