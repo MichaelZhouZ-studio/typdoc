@@ -105,11 +105,15 @@ assert.equal(tableParsed.doc.content[0].content.length, 2);
 assert.equal(tableParsed.doc.content[0].content[0].content[0].content[0].content[0].text, '姓名');
 assert.equal(tableParsed.doc.content[0].content[1].content[1].content[0].content[0].text, '95');
 
-// 7. 外部复杂表格按 verbatimBlock 原样保留
+// 7. 外部含表头/fr 列的表格：v0.1.9 起可编辑还原（不再降级 verbatimBlock）
 const externalTyp = '#table(columns: (1fr, 2fr), table.header([A], [B]), [1], [2])\n';
 const externalParsed = model.parseTypstToModel(externalTyp);
-assert.equal(externalParsed.doc.content[0].type, 'verbatimBlock');
-assert.ok(externalParsed.doc.content[0].attrs.source.includes('table.header'));
+assert.equal(externalParsed.doc.content[0].type, 'table', '外部 table.header 表应可编辑还原');
+assert.equal(externalParsed.doc.content[0].content[0].content[0].type, 'tableHeader');
+assert.equal(externalParsed.doc.content[0].content.length, 2, '表头 + 一行正文');
+assert.equal(model.parseTypstToModel(externalTyp).unmodeledCount, 0);
+// fr/% 列宽在模型中记为 auto（fr 比例丢失，如实降级；.typz 模型快照不受影响）
+assert.equal(externalParsed.doc.content[0].content[0].content[0].attrs?.colwidth, undefined);
 
 // 8. 查找匹配（区分大小写 + 中文）
 const fakeDoc = { descendants(fn) {
@@ -172,15 +176,20 @@ for (let r = 0; r < 3; r += 1) {
 }
 assert.equal(model.serializeModelToTypst([], table3Parsed.doc), model.serializeModelToTypst([], table3Doc));
 
-// 12. 单行简单表格可往返；复杂合并/列宽表格降级为 verbatimBlock 不丢源码
+// 12. 单行简单表格可往返；v0.1.9 起合并单元格表可编辑还原；函数计算列宽仍降级 verbatimBlock
 const singleLine = '#table(columns: 2, [A], [B])\n';
 const singleParsed = model.parseTypstToModel(singleLine);
 assert.equal(singleParsed.doc.content[0].type, 'table');
 assert.equal(singleParsed.doc.content[0].content.length, 1);
 const complexTyp = '#table(columns: (1fr, 2fr), table.header([A], [B]), table.cell(colspan: 2)[C])\n';
 const complexParsed = model.parseTypstToModel(complexTyp);
-assert.equal(complexParsed.doc.content[0].type, 'verbatimBlock');
-assert.equal(complexParsed.doc.content[0].attrs.source, complexTyp.trim());
+assert.equal(complexParsed.doc.content[0].type, 'table', '外部合并单元格表应可编辑还原');
+assert.equal(complexParsed.doc.content[0].content[1].content[0].attrs?.colspan, 2);
+assert.equal(complexParsed.doc.content[0].content[1].content.length, 1);
+const fnTableTyp = '#table(columns: calc(1 + 1), fill: (x) => luma(90), [A], [B])\n';
+const fnTableParsed = model.parseTypstToModel(fnTableTyp);
+assert.equal(fnTableParsed.doc.content[0].type, 'verbatimBlock', '函数计算列宽/填色的外部表仍降级 verbatimBlock');
+assert.ok(fnTableParsed.doc.content[0].attrs.source.includes('fill:'), '降级时保留完整源码');
 
 // 13. 字体规范化：不存在的首选/回退字体不得进入 Typst font 元组；默认设置必须为 DengXian
 const fontsMod = loadTS('../src/services/fonts.ts');
@@ -1358,5 +1367,125 @@ for (const [rel, text] of [['docs/roadmap.md', roadmapV18], ['docs/tech-debt.md'
   assert.ok(text.includes('.typstyle'), `应使用统一命名 .typstyle：${rel}`);
 }
 
-console.log('verify-core: 32/32 PASS (含 v0.1.8 幂等矩阵/夹具/布局度量/文档台账 = 31/31 全保留 + v0.1.7 全部断言)');
+// ===== 33. v0.1.9 表格进阶：纯模型变换（合并/拆分/删格/拆表/分布）与字段往返 =====
+const tablesMod = loadTS('../src/editor/tableModel.ts');
+const mkCellP = (x) => ({ type: 'paragraph', content: [{ type: 'text', text: x }] });
+const mkTH = (x, attrs) => ({ type: 'tableHeader', attrs: attrs ?? {}, content: [mkCellP(x)] });
+const mkTC = (x, attrs) => ({ type: 'tableCell', attrs: attrs ?? {}, content: [mkCellP(x)] });
+const mkTR = (...cells) => ({ type: 'tableRow', content: cells });
+const mkTable = (rows, attrs) => ({ type: 'table', attrs: attrs ?? {}, content: rows });
+const baseTable33 = mkTable([
+  mkTR(mkTH('A'), mkTH('B'), mkTH('C')),
+  mkTR(mkTC('1'), mkTC('2'), mkTC('3')),
+  mkTR(mkTC('4'), mkTC('5'), mkTC('6')),
+]);
+// 33.1 合并相邻单元格（无对话框）：跨 2 行 2 列 → colspan+rowspan，文字拼成多段
+const merged33 = tablesMod.mergeTableRegion(baseTable33, 0, 0, 1, 1);
+assert.equal(merged33.ok, true, '合并应成功');
+assert.equal(merged33.mergedText, 'A\nB\n1\n2', '合并文字按 Word 语义拼段');
+const mergedGrid33 = tablesMod.tableGrid(merged33.node);
+assert.equal(mergedGrid33.grid[0][0].colSpan, 2 && mergedGrid33.grid[0][0].rowSpan, 2, '合并格跨 2×2');
+assert.equal(tablesMod.tableGrid(merged33.node).colCount, 3, '合并不改变列数');
+// 33.2 拆分回原状：拆分合并格 2×2，段落按阅读顺序分散到新格
+const splitBack33 = tablesMod.splitTableCell(merged33.node, 0, 0, 1, 1, 2, 2, false);
+assert.equal(splitBack33.ok, true, '拆分合并格应成功');
+const splitTexts33 = tablesMod
+  .tableGrid(splitBack33.node)
+  .grid.flat()
+  .filter(Boolean)
+  .map((x) => x.cell.content[0]?.content?.[0]?.text ?? '');
+assert.deepEqual(splitTexts33, ['A', 'B', 'C', '1', '2', '3', '4', '5', '6'], '拆分回原状逐格还原');
+// 33.3 拆分扩展：1×1 拆 3 列 → 网格扩列、其余行补空格
+const split3Col33 = tablesMod.splitTableCell(baseTable33, 1, 1, 1, 1, 3, 1, false);
+assert.equal(split3Col33.ok, true, '1×1 拆 3 列应成功');
+assert.equal(tablesMod.tableGrid(split3Col33.node).colCount, 5, '拆分扩展后列数 5');
+// 33.4 「拆分前合并」路径：先合并选区再拆
+const splitMerged33 = tablesMod.splitTableCell(baseTable33, 0, 0, 0, 1, 1, 1, true);
+assert.equal(splitMerged33.ok, true, '拆分前合并路径应成功');
+assert.equal(tablesMod.tableGrid(splitMerged33.node).grid[0][0].colSpan, 2, '合并后跨 2 列的格拆 1×1 仍跨 2 列（Word 拆分计数语义）');
+// 33.5 删除单元格（右移左移语义）：行尾补空格
+const delLeft33 = tablesMod.deleteTableCells(baseTable33, 1, 1, 1, 1, 'left');
+assert.equal(delLeft33.ok, true, '删除单元格（左侧单元格右移）应成功');
+const delRow33 = tablesMod.deleteTableCells(baseTable33, 1, 1, 1, 1, 'row');
+assert.equal(tablesMod.tableGrid(delRow33.node).rows.length, 2, '删除整行');
+const delCol33 = tablesMod.deleteTableCells(baseTable33, 1, 1, 1, 1, 'column');
+assert.equal(tablesMod.tableGrid(delCol33.node).colCount, 2, '删除整列');
+// 33.6 拆分表格 / 分布行 / 分布列
+const splitTable33 = tablesMod.splitTableAtRow(baseTable33, 2);
+assert.equal(splitTable33.second != null, true, '拆分表格应产生两张表');
+assert.equal(tablesMod.tableGrid(splitTable33.first).rows.length, 2, '前表 2 行');
+assert.equal(tablesMod.tableGrid(splitTable33.second).rows.length, 1, '后表 1 行');
+const distCols33 = tablesMod.distributeTableColumns(baseTable33, 900);
+assert.equal(distCols33.ok, true, '分布列应成功');
+assert.deepEqual(
+  tablesMod.tableGrid(distCols33.node).grid[0].map((x) => x.cell.attrs?.colwidth?.[0]),
+  [300, 300, 300],
+  '分布列均分列宽',
+);
+const distRows33 = tablesMod.distributeTableRows(baseTable33, 90);
+assert.equal(distRows33.ok, true, '分布行应成功');
+assert.deepEqual(
+  distRows33.node.content.map((r) => r.attrs?.rowHeightPt),
+  [30, 30, 30],
+  '分布行均分行高',
+);
+// 33.7 字段往返：完整形式序列化 → 反解析 → 模型逐值一致（含 colwidth/行高/垂直对齐/headerRepeat）
+const richTable33 = mkTable(
+  [
+    mkTR(mkTH('列一'), mkTH('列二'), mkTH('列三')),
+    mkTR(mkTC('甲', { colspan: 2, colwidth: [96, 120] }), mkTC('乙', { verticalAlign: 'middle' })),
+    mkTR(mkTC('丁'), mkTC('戊'), mkTC('己', { rowspan: 2 })),
+    mkTR(mkTC('辛'), mkTC('壬')),
+  ],
+  { tableWidth: { value: 60, unit: '%' }, tableAlign: 'center' },
+);
+richTable33.content[0].attrs = { headerRepeat: false };
+const richS33 = model.serializeModelToTypst([], { type: 'doc', content: [richTable33] });
+assert.ok(richS33.includes('table.header(') && richS33.includes('repeat: false'), '完整形式应含 table.header(repeat: false)');
+assert.ok(richS33.includes('#align(center, table('), '表格对齐 → #align 包装');
+const richParsed33 = model.parseTypstToModel(richS33);
+const richRound33 = model.serializeModelToTypst([], richParsed33.doc);
+assert.equal(richRound33, richS33, '完整形式往返幂等');
+const parsedAttrs33 = tablesMod.collectTableFields(richParsed33.doc.content[0]);
+assert.equal(parsedAttrs33.rows[0].headerRepeat, false, 'headerRepeat: false 反解析还原');
+assert.equal(parsedAttrs33.rows[1].rowHeightPt, null, '未设行高不应误回填');
+assert.deepEqual(parsedAttrs33.colWidths, [96, 120, null], '列宽按列还原');
+assert.equal(parsedAttrs33.cells[1][1].verticalAlign, 'middle', '垂直对齐还原');
+assert.equal(parsedAttrs33.tableAlign, 'center', '表格对齐还原');
+assert.equal(parsedAttrs33.tableWidth?.value, 60, '表格宽度还原');
+// 33.8 替代文字/跨页断行/文字环绕/文字方向不进 .typ（sidecar 偏好），模型保留
+const sidecarTable33 = mkTable([
+  mkTR(mkTH('A', { altTitle: '标题', altDescription: '说明', textDirection: 'ttb' })),
+  mkTR({ type: 'tableCell', attrs: {}, content: [mkCellP('1')] }),
+]);
+sidecarTable33.content[0].attrs = { ...sidecarTable33.content[0].attrs, allowBreakAcrossPages: false };
+const sidecarTable33b = mkTable(sidecarTable33.content, {
+  ...sidecarTable33.attrs,
+  textWrap: 'wrap',
+});
+const sidecarS33 = model.serializeModelToTypst([], { type: 'doc', content: [sidecarTable33b] });
+assert.ok(!sidecarS33.includes('altTitle') && !sidecarS33.includes('textWrap'), '无 Typst 对应项不得写入 .typ');
+assert.ok(sidecarS33.includes('#table('), '仍为可编译 Typst');
+const sidecarParsed33 = model.parseTypstToModel(sidecarS33);
+assert.equal(
+  model.serializeModelToTypst([], sidecarParsed33.doc),
+  sidecarS33,
+  'sidecar 偏好字段往返幂等（.typ 侧）',
+);
+assert.equal(tablesMod.collectTableFields(sidecarTable33b).cells[0][0].altTitle, '标题', '模型侧保留替代文字');
+// 33.9 嵌套表格往返（单元格内表格 2 层）
+const nestedTable33 = mkTable([
+  mkTR(mkTH('外'), mkTH('值')),
+  mkTR(mkTC('格'), { type: 'tableCell', attrs: {}, content: [mkCellP('内文'), mkTable([mkTR(mkTC('甲'), mkTC('乙'))])] }),
+]);
+const nestedS33 = model.serializeModelToTypst([], { type: 'doc', content: [nestedTable33] });
+const nestedParsed33 = model.parseTypstToModel(nestedS33);
+assert.equal(model.serializeModelToTypst([], nestedParsed33.doc), nestedS33, '嵌套表格往返幂等');
+assert.equal(
+  nestedParsed33.doc.content[0].content[1].content[1].content.find((b) => b.type === 'table') != null,
+  true,
+  '嵌套表在单元格内还原',
+);
+
+console.log('verify-core: 33/33 PASS (含 v0.1.9 表格进阶 = 32/32 全保留 + 幂等矩阵/夹具/布局度量/文档台账)');
 

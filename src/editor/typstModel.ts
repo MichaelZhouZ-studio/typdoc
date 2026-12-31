@@ -1,6 +1,7 @@
 import { ZIHAO_OPTIONS } from '../services/defaults';
 import { CANONICAL_FALLBACK_CHAIN, resolveFontChain, resolveFontFamily } from '../services/fonts';
 import type { Settings } from '../services/types';
+import { cellColwidth, tableGrid } from './tableModel';
 
 /** TipTap JSON 的轻量类型定义，避免依赖 ProseMirror 的内部类型。 */
 export interface DocNode {
@@ -328,6 +329,172 @@ function serializeListItems(node: DocNode, depth: number): string {
   return lines.join('\n');
 }
 
+/* ============================================================================
+ * v0.1.9 表格进阶序列化：完整形式（字段真源 → Typst）
+ * - 表头行 → table.header(...)（repeat: false 对应「不在各页顶端重复」）
+ * - 合并/列宽/垂直对齐 → table.cell(colspan:, rowspan:, width:, align:)
+ * - 表格宽度 → table(width:)；对齐方式 → #align(center/right, table(...))；
+ *   左缩进 → #pad(left: Npt, table(...))
+ * - 无 Typst 原生对应的字段（替代文字、跨页断行、文字环绕、文字方向）不写入
+ *   .typ 源码，仅随 .typz state.json 模型快照持久化（v0.1.6 页面设置纪律）。
+ * ========================================================================== */
+
+/** 表格是否需要完整形式（任一进阶字段非默认，或含表头行/合并格/单元格多块内容）。 */
+function tableNeedsFullForm(node: DocNode): boolean {
+  const ta = node.attrs ?? {};
+  if (ta.tableWidth != null || ta.indentLeftPt != null) return true;
+  if (ta.tableAlign === 'center' || ta.tableAlign === 'right') return true;
+  if (ta.textWrap === 'wrap') return true;
+  for (const row of node.content ?? []) {
+    const ra = row.attrs ?? {};
+    if (ra.rowHeightPt != null || ra.rowHeightRule != null || ra.allowBreakAcrossPages != null) return true;
+    if (ra.headerRepeat === false) return true;
+    const cells = row.content ?? [];
+    if (cells.some((c) => c?.type === 'tableHeader')) return true;
+    for (const cell of cells) {
+      const ca = cell.attrs ?? {};
+      if ((Number(ca.colspan) || 1) > 1 || (Number(ca.rowspan) || 1) > 1) return true;
+      if (ca.verticalAlign != null || ca.altTitle != null || ca.altDescription != null || ca.textDirection != null) return true;
+      if (cellColwidth(cell) != null) return true;
+      const blocks = cell.content ?? [];
+      if (blocks.length > 1 || blocks.some((b) => b?.type !== 'paragraph')) return true;
+    }
+  }
+  return false;
+}
+
+/** v0.1.8 紧凑形式：无表头、无任何进阶字段的简单表。 */
+function serializeSimpleTable(node: DocNode): string {
+  const rows = node.content ?? [];
+  const cols = Math.max(0, ...rows.map((r) => (r.content ?? []).length));
+  if (cols === 0) return '';
+  const cells = rows.flatMap((row) =>
+    Array.from({ length: cols }, (_, idx) => {
+      const cell = (row.content ?? [])[idx];
+      const text = (cell?.content ?? [])
+        .map((p) => serializeInline({ type: 'paragraph', content: p.content }))
+        .filter(Boolean)
+        .join(' ');
+      return `  [${text}],`;
+    }),
+  );
+  return `#table(\n  columns: ${cols},\n${cells.join('\n')}\n)`;
+}
+
+/** 单元格进阶参数 → table.cell(...) 调用文本（无参数时返回空串，用普通 [...] 单元格）。 */
+function tableCellArg(cell: DocNode, colWidthVals: (number | null)[] | null, col: number): string {
+  const args: string[] = [];
+  const colspan = Math.max(1, Math.floor(Number(cell.attrs?.colspan ?? 1)) || 1);
+  const rowspan = Math.max(1, Math.floor(Number(cell.attrs?.rowspan ?? 1)) || 1);
+  if (colspan > 1) args.push(`colspan: ${colspan}`);
+  if (rowspan > 1) args.push(`rowspan: ${rowspan}`);
+  const cw = cellColwidth(cell);
+  if (cw && cw.length > 0) {
+    // 列宽数组已完整覆盖该格各列时省略格宽（反解析按列回填，模型逐值一致）；
+    // 部分覆盖时输出合计宽度，反解析得到等价合计（部分覆盖差值记录于技术债）。
+    const covered =
+      colWidthVals != null &&
+      colWidthVals.slice(col, col + cw.length).length === cw.length &&
+      colWidthVals.slice(col, col + cw.length).every((v) => v != null);
+    if (!covered) args.push(`width: ${Math.round(cw.reduce((s, v) => s + v, 0))}px`);
+  }
+  const va = cell.attrs?.verticalAlign;
+  if (va === 'top') args.push('align: top');
+  else if (va === 'middle') args.push('align: horizon');
+  else if (va === 'bottom') args.push('align: bottom');
+  return args.length > 0 ? `table.cell(${args.join(', ')})` : '';
+}
+
+/** 单元格内容 → 标记文本：块级子节点逐个序列化，多段以空行分隔（嵌套表格自然展开）。 */
+function serializeCellBlocks(cell: DocNode): string {
+  return (cell.content ?? [])
+    .map((b) => {
+      try {
+        return serializeBlock(b);
+      } catch {
+        try {
+          const text = rawText(b);
+          return text ? escapeTypstText(text) : '';
+        } catch {
+          return '';
+        }
+      }
+    })
+    .filter((s) => s.trim().length > 0)
+    .join('\n\n');
+}
+
+/** 完整形式序列化（列宽/行高/表头/合并/对齐/缩进全部覆盖）。 */
+function serializeTypstTable(node: DocNode): string {
+  const g = tableGrid(node);
+  if (g.colCount === 0 || g.rows.length === 0) return '';
+  const lines: string[] = [];
+  // 列宽：逐列收集任意行的显式宽度（首见优先），缺省列 auto
+  const colWidthVals: (number | null)[] = Array.from({ length: g.colCount }, () => null);
+  const seenOrigin = new Set<unknown>();
+  for (const row of g.grid) {
+    for (const ref of row) {
+      if (!ref || seenOrigin.has(ref.cell)) continue;
+      seenOrigin.add(ref.cell);
+      const cw = cellColwidth(ref.cell);
+      if (cw) {
+        for (let i = 0; i < ref.colSpan; i += 1) {
+          const c = ref.col + i;
+          if (c < g.colCount && colWidthVals[c] == null && cw[i] != null) colWidthVals[c] = cw[i];
+        }
+      }
+    }
+  }
+  const explicitCols = colWidthVals.some((v) => v != null);
+  if (explicitCols) {
+    lines.push(`  columns: (${colWidthVals.map((v) => (v != null ? `${v}px` : 'auto')).join(', ')}),`);
+  } else {
+    lines.push(`  columns: ${g.colCount},`);
+  }
+  const tw = node.attrs?.tableWidth as { value: number; unit: string } | undefined;
+  if (tw && Number.isFinite(Number(tw.value)) && Number(tw.value) > 0) {
+    lines.push(`  width: ${Number(tw.value)}${String(tw.unit)},`);
+  }
+  // 行高：任一行显式 → rows 数组（与网格行一一对应，含表头行）
+  const heights = g.rows.map((row) => {
+    const h = row.attrs?.rowHeightPt;
+    return h != null && Number.isFinite(Number(h)) && Number(h) > 0 ? `${Number(h)}pt` : null;
+  });
+  if (heights.some((h) => h != null)) {
+    lines.push(`  rows: (${heights.map((h) => h ?? 'auto').join(', ')}),`);
+  }
+  // 子项：表头行 → table.header(...)；正文逐格（列位置取自网格，供列宽覆盖判断）
+  for (let r = 0; r < g.grid.length; r += 1) {
+    const refs: { cell: DocNode; col: number }[] = [];
+    const seenRow = new Set<unknown>();
+    for (const ref of g.grid[r]) {
+      if (!ref || ref.row !== r || seenRow.has(ref.cell)) continue;
+      seenRow.add(ref.cell);
+      refs.push({ cell: ref.cell, col: ref.col });
+    }
+    if (refs.length === 0) continue;
+    const rowAttrs = g.rows[r]?.attrs ?? {};
+    if (refs.some((ref) => ref.cell.type === 'tableHeader')) {
+      const rep = rowAttrs.headerRepeat === false ? ', repeat: false' : '';
+      const inner = refs.map((ref) => `[${serializeCellBlocks(ref.cell)}]`).join(', ');
+      lines.push(`  table.header(${inner}${rep}),`);
+    } else {
+      for (const ref of refs) {
+        const cellArg = tableCellArg(ref.cell, explicitCols ? colWidthVals : null, ref.col);
+        const content = serializeCellBlocks(ref.cell);
+        lines.push(cellArg ? `  ${cellArg}[${content}],` : `  [${content}],`);
+      }
+    }
+  }
+  let expr = `table(\n${lines.join('\n')}\n)`;
+  const align = node.attrs?.tableAlign;
+  if (align === 'center') expr = `align(center, ${expr})`;
+  else if (align === 'right') expr = `align(right, ${expr})`;
+  const indent = Number(node.attrs?.indentLeftPt);
+  if (Number.isFinite(indent) && indent > 0) expr = `pad(left: ${indent}pt, ${expr})`;
+  return `#${expr}`;
+}
+
 function serializeBlock(node: DocNode, headingLabel?: string, figureLabel?: string): string {
   switch (node.type) {
     case 'paragraph':
@@ -379,22 +546,10 @@ function serializeBlock(node: DocNode, headingLabel?: string, figureLabel?: stri
     case 'typstFootnote':
     case 'typstRef':
       return serializeInline(node);
-    case 'table': {
-      const rows = node.content ?? [];
-      const cols = Math.max(0, ...rows.map((r) => (r.content ?? []).length));
-      if (cols === 0) return '';
-      const cells = rows.flatMap((row) =>
-        Array.from({ length: cols }, (_, idx) => {
-          const cell = (row.content ?? [])[idx];
-          const text = (cell?.content ?? [])
-            .map((p) => serializeInline({ type: 'paragraph', content: p.content }))
-            .filter(Boolean)
-            .join(' ');
-          return `  [${text}],`;
-        }),
-      );
-      return `#table(\n  columns: ${cols},\n${cells.join('\n')}\n)`;
-    }
+    case 'table':
+      // v0.1.9 表格进阶：带表头/合并/列宽/对齐等字段 → 完整形式（table.header / table.cell / 包装指令）；
+      // 无表头无字段的简单表保持 v0.1.8 紧凑形式，旧文档与新文档互不影响。
+      return tableNeedsFullForm(node) ? serializeTypstTable(node) : serializeSimpleTable(node);
     case 'verbatimBlock':
       return String(node.attrs?.source ?? '');
     case 'horizontalRule':
@@ -909,94 +1064,424 @@ export async function hydrateImageNodes(
 }
 
 /**
- * 仅反解析 TypDoc 自己生成的简单 `#table(columns: N, [..], ...)`；
- * 外部复杂表格（含函数、计算的列宽、合并单元格等）返回 null 并由 verbatimBlock 原样保留。
+ * v0.1.9 表格进阶反解析：支持完整形式与 v0.1.8 紧凑形式。
+ * - 包装指令：#pad(left: Npt, align(center/right, table(...)))（逐层闭合校验）
+ * - table.header(..., repeat: false) → 表头行（headerRepeat）；
+ *   table.cell(colspan:, rowspan:, width:, align:) → 合并/列宽/垂直对齐；
+ *   columns 数组（px/pt 显式列宽；auto/fr/% 记为 auto）；width 表格宽度；rows 行高数组
+ * - 单元格内容多块（多段落/嵌套表格/列表）→ parseCellBlocks 递归还原
+ * - 外部仍无法建模的表格（函数计算列宽、fill/stroke 等任意表达式）返回 null，
+ *   由 verbatimBlock 原样保留；不静默丢内容、不生成非法 Typst。
  */
-function parseTypstTable(lines: string[], start: number): { node: DocNode; next: number } | null {
-  const first = lines[start].trim();
-  if (!/^#table\(\s*$/.test(first) && !/^#table\(/.test(first)) return null;
-  // 简单表（columns 为整数、单元格为 [...]）从 #table( 起逐字符配对括号；
-  // 一旦出现 table.header / table.cell / 列宽数组 / 函数计算，立即放弃并降级为 verbatimBlock。
-  const joined = lines.slice(start, start + 500).join('\n');
-  let pos = joined.indexOf('#table(');
-  if (pos !== 0) return null;
-  pos += '#table('.length;
-  let parenDepth = 1;
-  let end = pos;
-  while (end < joined.length && parenDepth > 0) {
-    const c = joined[end];
-    if (c === '\\') { end += 2; continue; }
+const TABLE_PREFIX_RE = /^#(?:pad\(left:\s*([\d.]+)pt,\s*)?(?:align\((left|center|right),\s*)?table\(/;
+
+/** 扫描配对圆括号（字符串与转义不参与计数）；text[openIdx] 必须是 '('。 */
+function scanParen(text: string, openIdx: number): { inner: string; after: number } | null {
+  if (text[openIdx] !== '(') return null;
+  let depth = 1;
+  let i = openIdx + 1;
+  while (i < text.length && depth > 0) {
+    const c = text[i];
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
     if (c === '"') {
-      end += 1;
-      while (end < joined.length && joined[end] !== '"') {
-        if (joined[end] === '\\') end += 1;
-        end += 1;
+      i += 1;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\') i += 1;
+        i += 1;
       }
-      end += 1;
+      i += 1;
       continue;
     }
-    if (c === '(') parenDepth += 1;
-    else if (c === ')') parenDepth -= 1;
-    end += 1;
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    i += 1;
   }
-  if (parenDepth !== 0) return null;
-  const tailOfLastLine = joined.slice(end + 1).split('\n')[0].trim();
-  if (tailOfLastLine.length > 0) return null;
-  const body = joined.slice(pos, end - 1);
-  const header = /^\s*columns:\s*(\d+)\s*,/.exec(body);
-  if (!header) return null;
-  const cols = Number(header[1]);
-  if (!Number.isInteger(cols) || cols < 1 || cols > 30) return null;
-  let p = header[0].length;
-  const cells: string[] = [];
-  while (p < body.length) {
-    const ch = body[p];
-    if (ch === ' ' || ch === '\n' || ch === '\t' || ch === ',') {
-      p += 1;
-      continue;
-    }
-    if (ch !== '[') return null;
-    p += 1;
-    let cellDepth = 1;
-    let inner = '';
-    while (p < body.length && cellDepth > 0) {
-      const c = body[p];
-      if (c === '\\' && p + 1 < body.length) {
-        inner += c + body[p + 1];
-        p += 2;
-        continue;
-      }
-      if (c === '[') cellDepth += 1;
-      else if (c === ']') {
-        cellDepth -= 1;
-        if (cellDepth === 0) {
-          p += 1;
-          break;
-        }
-      }
-      inner += c;
-      p += 1;
-    }
-    if (cellDepth !== 0) return null;
-    cells.push(inner);
-  }
-  if (cells.length === 0 || cells.length % cols !== 0) return null;
-  const consumedLines = joined.slice(0, end).split('\n').length;
-  const rows: DocNode[] = [];
-  for (let r = 0; r < cells.length / cols; r += 1) {
-    const rowCells: DocNode[] = [];
-    for (let c = 0; c < cols; c += 1) {
-      const text = cells[r * cols + c];
-      rowCells.push({
-        type: r === 0 ? 'tableHeader' : 'tableCell',
-        content: [{ type: 'paragraph', content: parseInline(text) }],
-      });
-    }
-    rows.push({ type: 'tableRow', content: rowCells });
-  }
-  return { node: { type: 'table', content: rows }, next: start + consumedLines };
+  if (depth !== 0) return null;
+  return { inner: text.slice(openIdx + 1, i - 1), after: i };
 }
 
+/** 扫描配对方括号（单元格内容 [...]）；处理转义。 */
+function scanBracket(text: string, openIdx: number): { inner: string; after: number } | null {
+  if (text[openIdx] !== '[') return null;
+  let depth = 1;
+  let i = openIdx + 1;
+  while (i < text.length && depth > 0) {
+    const c = text[i];
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (c === '[') depth += 1;
+    else if (c === ']') depth -= 1;
+    i += 1;
+  }
+  if (depth !== 0) return null;
+  return { inner: text.slice(openIdx + 1, i - 1), after: i };
+}
+
+/** Typst 长度 → px 数值（pt 按 96/72 换算）；auto / fr / % / 未知 → null（auto 列）。 */
+function parseLengthPx(raw: string): number | null {
+  const m = /^\s*(-?[\d.]+)\s*(px|pt)?\s*$/.exec(raw);
+  if (!m) return null;
+  const v = Number(m[1]);
+  if (!Number.isFinite(v) || v < 0) return null;
+  return m[2] === 'pt' ? Math.round(v * (96 / 72) * 100) / 100 : Math.round(v * 100) / 100;
+}
+
+/** 解析 table.cell(...) / table.header 内的命名参数文本。 */
+function parseCellArgs(args: string): Record<string, unknown> | null {
+  const attrs: Record<string, unknown> = {};
+  const colspan = /(?:^|[,(\s])colspan:\s*(\d+)/.exec(args);
+  const rowspan = /(?:^|[,(\s])rowspan:\s*(\d+)/.exec(args);
+  const width = /(?:^|[,(\s])width:\s*([\d.]+)\s*(px|pt)/.exec(args);
+  const align = /(?:^|[,(\s])align:\s*(top|horizon|bottom)/.exec(args);
+  if (colspan && Number(colspan[1]) > 1) attrs.colspan = Number(colspan[1]);
+  if (rowspan && Number(rowspan[1]) > 1) attrs.rowspan = Number(rowspan[1]);
+  if (width) {
+    const px = parseLengthPx(`${width[1]}${width[2]}`);
+    if (px != null) attrs.colwidth = [px];
+  }
+  if (align) attrs.verticalAlign = align[1] === 'horizon' ? 'middle' : align[1];
+  return attrs;
+}
+
+interface ParsedCellEntry {
+  kind: 'header' | 'cell';
+  attrs: Record<string, unknown>;
+  content: string;
+  col: number;
+  colSpan: number;
+  rowSpan: number;
+}
+
+/** 单元格内容标记文本 → 模型块序列（多段/嵌套表格/列表）。 */
+function parseCellBlocks(inner: string): DocNode[] {
+  if (!inner.trim()) return [{ type: 'paragraph', content: [] }];
+  const lines = inner.split('\n');
+  const blocks: DocNode[] = [];
+  let para: string[] = [];
+  const flush = () => {
+    if (para.length === 0) return;
+    blocks.push({ type: 'paragraph', content: parseInline(para.join('\n')) });
+    para = [];
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim() === '') {
+      flush();
+      i += 1;
+      continue;
+    }
+    if (/^#?(?:pad\(left:\s*[\d.]+pt,\s*)?(?:align\((?:left|center|right),\s*)?table\(/.test(line.trim().replace(/^#table\(/, 'table('))) {
+      const table = parseTypstTable(lines, i);
+      if (table) {
+        flush();
+        blocks.push(table.node);
+        i = table.next;
+        continue;
+      }
+    }
+    if (/^\s*[-+]\s+/.test(line)) {
+      const list = parseListBlock(lines, i);
+      if (list) {
+        flush();
+        blocks.push(list.node);
+        i = list.next;
+        continue;
+      }
+    }
+    para.push(line);
+    i += 1;
+  }
+  flush();
+  return blocks.length > 0 ? blocks : [{ type: 'paragraph', content: [] }];
+}
+
+function parseTypstTable(lines: string[], start: number): { node: DocNode; next: number } | null {
+  const first = lines[start];
+  if (!first || !/^#(?:pad\(left:\s*[\d.]+pt,\s*)?(?:align\((?:left|center|right),\s*)?table\(/.test(first.trimStart())) {
+    return null;
+  }
+  const indentFix = first.length - first.trimStart().length;
+  const joined = lines.slice(start, start + 500).join('\n').slice(indentFix);
+  const prefix = TABLE_PREFIX_RE.exec(joined);
+  if (!prefix) return null;
+  const indentPt = prefix[1] ? Number(prefix[1]) : null;
+  const tableAlign = (prefix[2] ?? null) as 'left' | 'center' | 'right' | null;
+  const scanned = scanParen(joined, prefix[0].length - 1);
+  if (!scanned) return null;
+  const body = scanned.inner;
+  // 包装闭合校验：align/pad 的右括号必须紧跟，且同行不能残留其他内容
+  const closerCount = (indentPt != null ? 1 : 0) + (tableAlign != null ? 1 : 0);
+  let after = joined.slice(scanned.after);
+  for (let i = 0; i < closerCount; i += 1) {
+    if (!/^\s*\)/.test(after)) return null;
+    after = after.replace(/^\s*\)/, '');
+  }
+  if (after.split('\n')[0].trim().length > 0) return null;
+  const consumedLines = joined.slice(0, scanned.after + (joined.slice(scanned.after).length - after.length)).split('\n').length;
+
+  // columns：整数或长度数组（我们的序列化器恒把 columns 放首位；否则视为外部表 → 降级）
+  const colSimple = /^\s*columns:\s*(\d+)\s*,/.exec(body);
+  const colArray = /^\s*columns:\s*\(([^)]*)\)\s*,/.exec(body);
+  let colCount = -1;
+  let colWidthsPx: (number | null)[] | null = null;
+  let argPos = 0;
+  if (colSimple) {
+    colCount = Number(colSimple[1]);
+    argPos = colSimple[0].length;
+  } else if (colArray) {
+    colWidthsPx = colArray[1].split(',').map((p) => parseLengthPx(p));
+    colCount = colWidthsPx.length;
+    argPos = colArray[0].length;
+  } else {
+    return null;
+  }
+  if (!(colCount >= 1 && colCount <= 50)) return null;
+
+  // 命名参数：width（表格宽度）、rows（行高数组）
+  let tableWidth: { value: number; unit: string } | null = null;
+  let rowHeightsPt: (number | null)[] | null = null;
+  for (;;) {
+    const named = /^\s*(width|rows):\s*/.exec(body.slice(argPos));
+    if (!named) break;
+    argPos += named[0].length;
+    if (named[1] === 'width') {
+      const val = /^([\d.]+)\s*(px|pt|%)/.exec(body.slice(argPos));
+      if (!val) return null;
+      tableWidth = { value: Number(val[1]), unit: val[2] };
+      argPos += val[0].length;
+    } else {
+      const rp = scanParen(body, argPos);
+      if (!rp) return null;
+      rowHeightsPt = rp.inner.split(',').map((p) => {
+        const pt = /^\s*([\d.]+)\s*pt\s*$/.exec(p);
+        return pt ? Number(pt[1]) : null;
+      });
+      argPos = rp.after;
+    }
+    // 跳过后随逗号
+    argPos += /^\s*,?/.exec(body.slice(argPos))![0].length;
+  }
+
+  // 子项扫描：table.header(...) / table.cell(...)[..] / [...]；未知记号 → 降级
+  const items: { kind: 'header' | 'cell'; cells: ParsedCellEntry[]; repeatFalse: boolean }[] = [];
+  for (;;) {
+    while (argPos < body.length && /[\s,]/.test(body[argPos])) argPos += 1;
+    if (argPos >= body.length) break;
+    const rest = body.slice(argPos);
+    if (rest.startsWith('table.header(')) {
+      argPos += 'table.header'.length;
+      const hp = scanParen(body, argPos);
+      if (!hp) return null;
+      argPos = hp.after;
+      let headerArgs = hp.inner;
+      const repeatFalse = /(?:^|[,\s])repeat:\s*false\s*(?:,|$)/.test(headerArgs);
+      headerArgs = headerArgs.replace(/(?:^|[,\s])repeat:\s*(?:false|true|auto)\s*(?=,|$)/, '');
+      const cells: ParsedCellEntry[] = [];
+      let hp2 = 0;
+      for (;;) {
+        while (hp2 < headerArgs.length && /[\s,]/.test(headerArgs[hp2])) hp2 += 1;
+        if (hp2 >= headerArgs.length) break;
+        if (headerArgs[hp2] === '[') {
+          const bp = scanBracket(headerArgs, hp2);
+          if (!bp) return null;
+          cells.push({ kind: 'cell', attrs: {}, content: bp.inner, col: 0, colSpan: 1, rowSpan: 1 });
+          hp2 = bp.after;
+          continue;
+        }
+        if (headerArgs.startsWith('table.cell(', hp2)) {
+          const cp = scanParen(headerArgs, hp2 + 'table.cell'.length);
+          if (!cp) return null;
+          hp2 = cp.after;
+          while (hp2 < headerArgs.length && /\s/.test(headerArgs[hp2])) hp2 += 1;
+          if (headerArgs[hp2] !== '[') return null;
+          const bp = scanBracket(headerArgs, hp2);
+          if (!bp) return null;
+          const attrs = parseCellArgs(cp.inner);
+          cells.push({
+            kind: 'cell',
+            attrs: attrs ?? {},
+            content: bp.inner,
+            col: 0,
+            colSpan: Math.max(1, Number(attrs?.colspan ?? 1)),
+            rowSpan: Math.max(1, Number(attrs?.rowspan ?? 1)),
+          });
+          hp2 = bp.after;
+          continue;
+        }
+        return null; // header 内出现无法建模的记号
+      }
+      items.push({ kind: 'header', cells, repeatFalse });
+      continue;
+    }
+    if (rest.startsWith('table.cell(')) {
+      argPos += 'table.cell'.length;
+      const cp = scanParen(body, argPos);
+      if (!cp) return null;
+      argPos = cp.after;
+      while (argPos < body.length && /\s/.test(body[argPos])) argPos += 1;
+      if (body[argPos] !== '[') return null;
+      const bp = scanBracket(body, argPos);
+      if (!bp) return null;
+      argPos = bp.after;
+      const attrs = parseCellArgs(cp.inner);
+      items.push({
+        kind: 'cell',
+        cells: [
+          {
+            kind: 'cell',
+            attrs: attrs ?? {},
+            content: bp.inner,
+            col: 0,
+            colSpan: Math.max(1, Number(attrs?.colspan ?? 1)),
+            rowSpan: Math.max(1, Number(attrs?.rowspan ?? 1)),
+          },
+        ],
+        repeatFalse: false,
+      });
+      continue;
+    }
+    if (body[argPos] === '[') {
+      const bp = scanBracket(body, argPos);
+      if (!bp) return null;
+      argPos = bp.after;
+      items.push({
+        kind: 'cell',
+        cells: [{ kind: 'cell', attrs: {}, content: bp.inner, col: 0, colSpan: 1, rowSpan: 1 }],
+        repeatFalse: false,
+      });
+      continue;
+    }
+    return null; // 函数计算列宽 / fill / stroke 等任意表达式 → verbatimBlock 保留
+  }
+  if (items.length === 0) return null;
+
+  // 网格重建（与 prosemirror-tables 同语义：跨行占用跳过、行满换行）
+  const occupied = new Set<string>();
+  const placedRows: { cells: ParsedCellEntry[]; header: boolean; repeatFalse: boolean }[] = [];
+  let curRow = 0;
+  let curCol = 0;
+  let rowHasCells = false;
+  const markOcc = (r: number, c: number, cs: number, rsp: number) => {
+    for (let dr = 0; dr < rsp; dr += 1) {
+      for (let dc = 0; dc < cs; dc += 1) occupied.add(`${r + dr}:${c + dc}`);
+    }
+  };
+  const place = (entry: ParsedCellEntry): boolean => {
+    for (;;) {
+      while (occupied.has(`${curRow}:${curCol}`)) curCol += 1;
+      if (curCol + entry.colSpan <= colCount) break;
+      if (curCol >= colCount) {
+        curRow += 1;
+        curCol = 0;
+        rowHasCells = false;
+        continue;
+      }
+      return false; // 跨列越界 → 无法建模
+    }
+    entry.col = curCol;
+    markOcc(curRow, curCol, entry.colSpan, entry.rowSpan);
+    while (placedRows.length <= curRow) placedRows.push({ cells: [], header: false, repeatFalse: false });
+    if (entry.kind === 'header') placedRows[curRow].header = true;
+    placedRows[curRow].cells.push(entry);
+    curCol += entry.colSpan;
+    rowHasCells = true;
+    if (curCol >= colCount) {
+      curRow += 1;
+      curCol = 0;
+      rowHasCells = false;
+    }
+    return true;
+  };
+  for (const item of items) {
+    if (item.kind === 'header') {
+      if (rowHasCells) {
+        curRow += 1;
+        curCol = 0;
+        rowHasCells = false;
+      }
+      const headerStartRow = curRow;
+      for (const hc of item.cells) {
+        const entry: ParsedCellEntry = { ...hc, kind: 'header' };
+        if (!place(entry)) return null;
+      }
+      // 表头行独占整行：若该行尚未自动闭合（列未满），手动换行
+      if (curCol > 0 || rowHasCells) {
+        curRow += 1;
+        curCol = 0;
+        rowHasCells = false;
+      }
+      // 表头行标记（含 repeat: false → 各页顶端不重复）
+      for (let hr = headerStartRow; hr < curRow; hr += 1) {
+        if (placedRows[hr]) {
+          placedRows[hr].header = true;
+          placedRows[hr].repeatFalse = item.repeatFalse;
+        }
+      }
+      continue;
+    } else {
+      for (const bc of item.cells) {
+        if (!place({ ...bc })) return null;
+      }
+    }
+  }
+
+  // 行还原：列宽/行高按网格序回填；表头行标 headerRepeat
+  const rowsOut: DocNode[] = [];
+  for (let r = 0; r < placedRows.length; r += 1) {
+    const bucket = placedRows[r];
+    const entries = bucket.cells.slice().sort((a, b) => a.col - b.col);
+    if (entries.length === 0) continue;
+    const rowCells: DocNode[] = entries.map((e) => {
+      const attrs: Record<string, unknown> = { ...e.attrs };
+      if (colWidthsPx) {
+        // columns 数组存在：单元格宽度一律由列宽回填（覆盖 table.cell(width:) 的等价信息）
+        const cw = colWidthsPx.slice(e.col, e.col + e.colSpan);
+        if (cw.length > 0 && cw.every((v) => v != null)) attrs.colwidth = cw;
+        else delete attrs.colwidth;
+      } else if (attrs.colwidth == null) {
+        delete attrs.colwidth;
+      }
+      if (e.rowSpan > 1 && attrs.rowspan == null) attrs.rowspan = e.rowSpan;
+      if (e.colSpan > 1 && attrs.colspan == null) attrs.colspan = e.colSpan;
+      return {
+        type: e.kind === 'header' || bucket.header ? 'tableHeader' : 'tableCell',
+        attrs,
+        content: parseCellBlocks(e.content),
+      };
+    });
+    const rowAttrs: Record<string, unknown> = {};
+    const hpt = rowHeightsPt?.[r];
+    if (hpt != null) {
+      rowAttrs.rowHeightPt = hpt;
+      rowAttrs.rowHeightRule = 'min';
+    }
+    if (bucket.header && bucket.repeatFalse) rowAttrs.headerRepeat = false;
+    rowsOut.push({
+      type: 'tableRow',
+      ...(Object.keys(rowAttrs).length > 0 ? { attrs: rowAttrs } : {}),
+      content: rowCells,
+    });
+  }
+  if (rowsOut.length === 0) return null;
+  const nodeAttrs: Record<string, unknown> = {};
+  if (tableWidth) nodeAttrs.tableWidth = tableWidth;
+  if (tableAlign) nodeAttrs.tableAlign = tableAlign;
+  if (indentPt != null && indentPt > 0) nodeAttrs.indentLeftPt = indentPt;
+  return {
+    node: {
+      type: 'table',
+      ...(Object.keys(nodeAttrs).length > 0 ? { attrs: nodeAttrs } : {}),
+      content: rowsOut,
+    },
+    next: start + consumedLines,
+  };
+}
 /**
  * 解析从 start 行起的嵌套列表（v0.1.8）：按缩进层级递归还原 listItem 内的子列表。
  * 同一缩进下标记变化（`-` ↔ `+`）视为另一个列表块，由主循环继续解析。

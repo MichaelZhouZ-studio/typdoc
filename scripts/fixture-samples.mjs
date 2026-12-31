@@ -169,5 +169,102 @@ export function createIdempotencySamples() {
         { type: 'image', attrs: { relPath: 'assets/a.png', caption: '' } },
       ),
     },
+    {
+      // v0.1.9 表格进阶：表头 repeat + 合并单元格 + 列宽 + 行高 + 垂直对齐 + 表格对齐
+      name: '14-table-merged-cells',
+      doc: D({
+        type: 'table',
+        attrs: { tableWidth: { value: 60, unit: '%' }, tableAlign: 'center' },
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableHeader', content: [P(T('列一'))] },
+              { type: 'tableHeader', content: [P(T('列二'))] },
+              { type: 'tableHeader', content: [P(T('列三'))] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            attrs: { rowHeightPt: 40, rowHeightRule: 'min' },
+            content: [
+              { type: 'tableCell', attrs: { colspan: 2, colwidth: [96, 120] }, content: [P(T('合并甲乙'))] },
+              { type: 'tableCell', attrs: { verticalAlign: 'middle' }, content: [P(T('丙'))] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [P(T('丁'))] },
+              { type: 'tableCell', content: [P(T('戊'))] },
+              { type: 'tableCell', attrs: { rowspan: 2 }, content: [P(T('己'))] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [{ type: 'tableCell', content: [P(T('辛'))] }, { type: 'tableCell', content: [P(T('壬'))] }],
+          },
+        ],
+      }),
+    },
+    {
+      // v0.1.9 表格进阶：单元格多段内容 + 嵌套表格 2 层
+      name: '15-table-nested',
+      doc: D({
+        type: 'table',
+        content: [
+          { type: 'tableRow', content: [{ type: 'tableHeader', content: [P(T('外层'))] }, { type: 'tableHeader', content: [P(T('说明'))] }] },
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [P(T('单元甲')), P(T('单元甲第二段'))] },
+              {
+                type: 'tableCell',
+                content: [
+                  P(T('内文')),
+                  {
+                    type: 'table',
+                    content: [
+                      { type: 'tableRow', content: [{ type: 'tableCell', content: [P(T('内甲'))] }, { type: 'tableCell', content: [P(T('内乙'))] }] },
+                      { type: 'tableRow', content: [{ type: 'tableCell', content: [P(T('内丙'))] }, { type: 'tableCell', content: [P(T('内丁'))] }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      // v0.1.9 表格进阶：表头「不在各页顶端重复」+ 跨行合并 + 替代文字（仅 sidecar，不进 .typ）
+      name: '16-table-header-no-repeat',
+      doc: D({
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            attrs: { headerRepeat: false },
+            content: [
+              { type: 'tableHeader', attrs: { altTitle: '摘要列' }, content: [P(T('项目'))] },
+              { type: 'tableHeader', content: [P(T('数值'))] },
+            ],
+          },
+          { type: 'tableRow', content: [{ type: 'tableCell', content: [P(T('合计'))] }, { type: 'tableCell', content: [P(T('42'))] }] },
+        ],
+      }),
+    },
+    {
+      // v0.1.9 表格进阶：无表头紧凑表 + 行高固定值 + 左缩进
+      name: '17-table-no-header-indent',
+      doc: D({
+        type: 'table',
+        attrs: { indentLeftPt: 12 },
+        content: [
+          { type: 'tableRow', attrs: { rowHeightPt: 30, rowHeightRule: 'fixed', allowBreakAcrossPages: false }, content: [{ type: 'tableCell', content: [P(T('甲'))] }, { type: 'tableCell', content: [P(T('乙'))] }] },
+          { type: 'tableRow', content: [{ type: 'tableCell', content: [P(T('丙'))] }, { type: 'tableCell', content: [P(T('丁'))] }] },
+        ],
+      }),
+    },
   ];
 }
