@@ -1328,5 +1328,35 @@ assert.ok(engineV18.includes('pub struct BaselineMetric') && engineV18.includes(
 assert.ok(engineV18.includes('document.pages.first().map(|page| extract_page_metrics(&page.frame))'), '度量必须复用同一次编译的页面，不重编译');
 assert.equal((engineV18.match(/let result = compile_document\(/g) ?? []).length >= 2, true, 'compile_pages 仍走既有 compile_document 链路');
 
-console.log('verify-core: 31/31 PASS (含 v0.1.8 幂等矩阵/夹具/布局度量 = 30/30 全保留 + v0.1.7 全部断言)');
+// ===== 32. v0.1.8 P1：文档台账与命名约束 =====
+const readDoc = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const wordRef = readDoc('../docs/word-reference.md');
+for (const domain of ['字体/字号/颜色/高亮', '段落对齐/缩进/列表', '多级标题/样式库', '页面设置（边距/纸张/方向）', '批注/审阅/修订', '查找替换/导航', '打印/页眉页脚/脚注', '表格', '公式', '模板']) {
+  assert.ok(wordRef.includes(domain), `word-reference 缺少能力域：${domain}`);
+}
+for (const src of ['MS-Word-Help', 'Word-JS-API', 'MS-Shortcuts', 'Normal.dotm', 'ISO 29500', 'python-docx']) {
+  assert.ok(wordRef.includes(src), `word-reference 缺少参考来源：${src}`);
+}
+const verifyGuide = readDoc('../docs/verify-guide.md');
+for (const token of ['npm run verify:all', 'tests/fixtures', 'measure-layout.mjs', 'extractLayoutMetrics', 'buildLayoutCssVars', '3.36']) {
+  assert.ok(verifyGuide.includes(token), `verify-guide 缺少内容：${token}`);
+}
+const roadmapV18 = readDoc('../docs/roadmap.md');
+for (const token of ['W1 止血', 'W2 地基', '.typstyle', '版本历史', '应用内更新', '数学理科强化', '演示互通', '插件机制', '安装器美化']) {
+  assert.ok(roadmapV18.includes(token), `roadmap 缺少台账项：${token}`);
+}
+const techDebtV18 = readDoc('../docs/tech-debt.md');
+for (const id of ['| 41 |', '| 42 |', '| 43 |', '| 44 |', '| 45 |', '| 36 |', '| 40 |']) {
+  assert.ok(techDebtV18.includes(id), `tech-debt 缺少条目：${id}`);
+}
+const readmeV18 = readDoc('../README.md');
+assert.ok(readmeV18.includes('当前版本：v0.1.8'), 'README 开头当前版本应为 v0.1.8');
+assert.ok(readmeV18.includes('分页预览') && readmeV18.includes('3.36px'), 'README 已知限制需说明校准偏移与分页预览');
+const stylesSrcV18 = readDoc('../src/editor/styles.ts');
+for (const [rel, text] of [['docs/roadmap.md', roadmapV18], ['docs/tech-debt.md', techDebtV18], ['docs/word-reference.md', wordRef], ['src/editor/styles.ts', stylesSrcV18]]) {
+  assert.ok(!text.includes('.tystyle'), `禁止旧样式包命名 .tystyle：${rel}`);
+  assert.ok(text.includes('.typstyle'), `应使用统一命名 .typstyle：${rel}`);
+}
+
+console.log('verify-core: 32/32 PASS (含 v0.1.8 幂等矩阵/夹具/布局度量/文档台账 = 31/31 全保留 + v0.1.7 全部断言)');
 

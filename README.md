@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.1.7（止血版：移除底图叠影、修复重复标题、清除测试残留；v0.1.6 主题双跟随 / Word 截图 UI 复刻 / 阶段 B 收尾）**。
+界面不向普通用户暴露源码。**当前版本：v0.1.8（地基版：往返保真加固 / verify:all 自动化回归体系 / 测量驱动布局；v0.1.7 止血 + v0.1.6 主题与 UI 复刻）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,18 @@
 
 ---
 
-## 1. v0.1.7 范围（当前 · 止血版）
+## 1. v0.1.8 范围（当前 · 地基版）
+
+不加新功能、不改 `.typz` 格式与 UI 视觉，只还债：往返保真 + 自动化回归 + 测量驱动布局。基线 `v0.1.7`（`2dfe13a`）。
+
+- **往返保真加固**：幂等矩阵 13 类样本（`tests/fixtures/`）覆盖空文档/默认空白/中英混排/多级标题/3 层嵌套列表/空单元格表格/图片题注/行内与块级公式/脚注链接/特殊字符全集/marks/目录分页/空标题；修复 3 处缺陷（hardBreak 丢反斜杠、嵌套列表压平、textStyle 多属性漂移与非法 `zh:`）。
+- **自动化回归体系**：`npm run verify:all` 一条命令串行跑 build → verify-core → verify-dom → cargo check → cargo test --release；`npm run fixtures:gen` 生成夹具；`docs/verify-guide.md` 记录断言位置与校准方法；verify-dom 增至 228 项。
+- **测量驱动布局**：`compile_pages` 同一次编译提取第 1 页文字基线/字号 → `extractLayoutMetrics`/`buildLayoutCssVars` → 编辑态 `.paper` 注入 11 个 `--td-*` CSS 变量（行高/段前后/页面宽高/四边页边距/页容量/基线网格），带 v0.1.7 常量回退；编译失败回退常量不塌陷；编辑态仍为单层 HTML，无任何渲染层。
+- **实测结论（诚实降级）**：纯文本行距 14.05pt/段后 5.77pt 精确对齐（偏差 <0.05px），绝对基线恒定偏移 3.36px；标题/列表最大 100.10px、表格 ≥10.69px 未达 1px（见 `docs/tech-debt.md` #41–#45）；精确排版以「分页预览」为准。
+- **文档**：新增 `docs/verify-guide.md`、`docs/word-reference.md`；更新 `docs/roadmap.md`（W1/W2 台账）、`docs/tech-debt.md`（#41–#45）。
+- **测试**：verify-core 32/32、verify-dom 228、cargo test 20/20；NSIS + MSI 重新打包（见第 6 节）。
+
+## 1.1 v0.1.7 范围（止血版）
 
 只修 v0.1.6 暴露的三个缺陷，不新增功能、不改 UI 视觉、不改 `.typz` 格式；基线 `v0.1.6`（`79e953c`）。
 
@@ -216,33 +227,36 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.6）
+## 6. 构建与验收命令结果（v0.1.8）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run build` | PASS（prebuild 磁盘守卫 + tsc + vite build） |
-| `node scripts/verify-core.mjs` | PASS，26/26（v0.1.6 新增：主题皮肤×模式映射/旧设置迁移/双跟随/首帧；页眉页脚/页面设置/文本框/目录/图表引用/样式定义；阶段 B 单次编译、光标页映射、`pending_open`、`mainTypNewer`、纸张归一化） |
-| `node scripts/verify-dom.mjs` | PASS，175 项断言（新增样式库主行/展开、插入页签页眉页脚/文本框/目录入口、布局页签页面设置入口、四页签页面设置与各对话框字段渲染） |
+| `npm run verify:all` | **PASS，5 阶段**（build → verify-core → verify-dom → cargo check → cargo test --release，约 39s） |
+| `npm run build` | PASS（prebuild 磁盘守卫 + tsc --noEmit + vite build） |
+| `node scripts/verify-core.mjs` | PASS，**32/32 小节**（v0.1.8 新增 §30 幂等矩阵 13 样本与夹具、§31 布局度量纯函数/CSS 变量/回退/无渲染层、§32 文档台账与 `.typstyle` 命名；保留 v0.1.5–v0.1.7 全部断言） |
+| `node scripts/verify-dom.mjs` | PASS，**228 项断言**（新增互斥预览/光标页/失败保留/布局度量与 11 个 CSS 变量 SSR 检查） |
 | `cd src-tauri && cargo check` | PASS |
-| `cd src-tauri && cargo test --release` | PASS，18/18（新增 `v016_header_footer_textbox_styles_compile`：真实 Typst 编译三栏页眉+页码、首页/奇偶 context 条件、文本框、四边页边距+分栏、目录属性、`fig-1` 标签引用、自定义纸张；`normalize_settings_paper_maps_legacy_typst_names`） |
-| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 21.20s） |
+| `cd src-tauri && cargo test --release` | PASS，**20/20**（新增 `v018_metrics_and_nested_list_hard_break_compile`：真实 Typst 编译嵌套列表+硬换行并提取第 1 页基线/字号度量） |
+| `node scripts/measure-layout.mjs` | 校准实测：纯文本行距 14.05pt(=18.73px)/段后 5.77pt 精确对齐，绝对基线偏移 3.36px；标题/列表/表格未达 1px（如实记录 tech-debt #41–#45） |
+| `npm run fixtures:gen` | 生成 13 组 `tests/fixtures/<name>.typ` + `.expected.typ` |
+| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 24.50s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.6"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.8"`、
 `decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`、
 `bundle.fileAssociations` 注册 `.typz`/`.typ`。
-输出路径由 `CARGO_TARGET_DIR=C://typdoc-target` 决定：
+输出路径由 `CARGO_TARGET_DIR=C:////typdoc-target` 决定：
 
 | 产物 | 路径 | 大小 |
 |---|---|---|
-| 免安装正式版 | `C://typdoc-target//release//typdoc.exe` | — |
-| **NSIS 安装包** | `C://typdoc-target//release//bundle//nsis//TypDoc_0.1.6_x64-setup.exe` | 13.72 MiB |
-| **MSI 安装包** | `C://typdoc-target//release//bundle//msi//TypDoc_0.1.6_x64_en-US.msi` | 19.91 MiB |
+| 免安装正式版 | `C:////typdoc-target////release////typdoc.exe` | — |
+| **NSIS 安装包** | `C:////typdoc-target////release////bundle////nsis////TypDoc_0.1.8_x64-setup.exe` | 13.72 MiB |
+| **MSI 安装包** | `C:////typdoc-target////release////bundle////msi////TypDoc_0.1.8_x64_en-US.msi` | 19.91 MiB |
 
-> 正式版冒烟：冷启动标题 `TypDoc`、`Responding=True`（单进程）；带 `_smoke.typ` 参数冷启动标题 `_smoke.typ - TypDoc`；
-> 已运行时热双击/二次启动 `.typ` → 仍只有 1 个进程，已有窗口标题变为 `_smoke.typ - TypDoc`（单实例转发生效）。
-> GitHub Release：`v0.1.5` 已补建（NSIS + MSI 附件）；`v0.1.6` 由本轮自动 tag/push/Release 并上传两个安装包，
+> 正式版冒烟：冷启动 1 进程、`Responding=True`、标题 `TypDoc`；带 `_smoke.typ` 参数冷启动标题 `_smoke.typ - TypDoc`；
+> 已运行时二次启动 `.typ` → 仍只有 1 个进程，已有窗口复用（单实例转发生效）。
+> GitHub Release：`v0.1.8` 打新 tag 并上传 NSIS + MSI 两个安装包，不覆盖旧 tag/release；
 > 下载页：<https://github.com/MichaelZhouZ-studio/typdoc/releases>。
-> 构建后磁盘：C 盘约 49.6GB 可用、D 盘约 4.8GB 可用。
+> 构建后磁盘：C 盘约 45GB 可用、D 盘约 4.5GB 可用；`prebuild` 磁盘守卫生效。
 
 ---
 
@@ -289,6 +303,7 @@ C:\typdoc\
 - 开始选项卡的「绘图 / 设计 / 布局 / 引用 / 邮件 / 帮助」仅保留标签入口与占位；
   下标/上标、文本效果、字符边框、段落排序/底纹/边框为入口提示，尚未实现对应 Typst 序列化。
 - 剪贴板大按钮受 WebView2 权限限制时，仍可用 Ctrl+C / Ctrl+X / Ctrl+V 完成编辑。
+- v0.1.8 起编辑态按真实 Typst 度量校准行高/段距/页容量（纯文本相对间距一致），但跨引擎存在约 3.36px 恒定绝对基线偏移，标题/列表/表格/公式/图片无法保证 1px 对齐；精确排版请切到「视图 → 分页预览」，详见 `docs/verify-guide.md` §4.3 与 `docs/tech-debt.md` #41–#45。
 
 ---
 
@@ -301,6 +316,18 @@ C:\typdoc\
 ---
 
 ## 9. 人工验收步骤（建议顺序）
+
+### v0.1.8 人工验收（地基版，按 B1–B9 顺序）
+
+B1. `npm run verify:all` 一条命令全绿；用例数：verify-core 32/32、verify-dom 228 项、cargo test 20/20。
+B2. 打开一份长中文文档，编辑态行距/段距/分页位置与「分页预览」逐行对照：纯文本行距/段距肉眼一致（实测相对偏差 <0.05px；存在约 3.4px 整体偏移）；标题/列表/表格存在已知偏差（见 `docs/verify-guide.md` §4.3，不虚假达标）。
+B3. 故意输入非法 Typst 语法 → 编辑态不塌陷、不空白（`setLayoutMetrics(null)` 回退 v0.1.7 常量），仍可继续写字，诊断显示 `✕ 失败` 且保留上次成功预览。
+B4. 滚动时状态栏「第 X/Y 页」与光标页估算随分页变化。
+B5. UI 与 v0.1.7 逐像素叠合比对，除文字行位置外无差异（配色/圆角/阴影/图标/控件尺寸/Ribbon 分组均未改）。
+B6. 分页预览仍为独立只读互斥视图，返回编辑后画面干净单层（无 `page-render-layer`）。
+B7. `docs/word-reference.md` 存在且覆盖 10 个能力域（字体/段落/标题样式/页面设置/审阅/查找导航/打印页眉脚注/表格/公式/模板）。
+B8. `.typz` 保存重开、审阅/批注、冷热双击单实例、主题双跟随首帧不闪、坏文件回首页提示全部回归正常。
+B9. GitHub Release `v0.1.8` 存在且带 NSIS + MSI 两个安装包。
 
 ### v0.1.7 人工验收（止血版，按 A1–A14 顺序）
 

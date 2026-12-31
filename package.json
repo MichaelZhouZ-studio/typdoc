@@ -9,6 +9,7 @@
     "guard": "node scripts/build-guard.mjs",
     "verify:dom": "node scripts/verify-dom.mjs",
     "verify:all": "node scripts/verify-all.mjs",
+    "fixtures:gen": "node scripts/gen-fixtures.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

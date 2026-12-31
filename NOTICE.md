@@ -62,3 +62,7 @@ Licensor / Additional Use Grant / Change Date / Change License 参数并完成�
 - 页眉/页脚、文本框、目录下拉的预设缩略图为 TypDoc 自绘 CSS（仅按功能命名：空白/三栏/边线型/简单编号等），未使用任何第三方图片、微软截图或商标资源。
 - 样式库、页面设置四页签、交叉引用对话框的布局结构参考用户提供的 Word 截图对照手工实现，未复制现成代码；图标沿用 `@fluentui/react-icons`（MIT）。
 - 主题「皮肤 × 模式」模型、样式定义 `StylePack` 结构、`.docx` 互操作评估均为本项目原创设计。
+## v0.1.8 新增登记
+
+- 未新增第三方运行时依赖；未复制任何参考项目代码。`docs/word-reference.md` 仅引用 Microsoft 官方帮助、Word JavaScript API、快捷键文档、Normal.dotm 样式说明、ISO/IEC 29500、python-docx 与 Typst 文档作为概念/字段对照，未摘录正文内容。
+- 校准脚本 `scripts/measure-layout.mjs` 仅作为开发期离线测量工具调用本机已安装的 Microsoft Edge headless，不随安装包分发，不引入外部依赖。

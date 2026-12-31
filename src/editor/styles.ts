@@ -193,7 +193,7 @@ export function detectStyleLabel(args: {
   return '正文';
 }
 
-/** 预设样式包（给样式库→应用样式对话框与后续 .tystyle 模块用）。 */
+/** 预设样式包（给样式库→应用样式对话框与后续 .typstyle 模块用）。 */
 export const STYLE_PACKS: StylePack[] = [
   {
     id: 'builtin',

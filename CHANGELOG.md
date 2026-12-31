@@ -2,6 +2,28 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.8 (2026-12-31)
+
+地基版：往返保真加固 + 自动化回归体系 + 测量驱动布局；不加新功能、不改 `.typz` 格式、不改配色/圆角/阴影/图标/控件尺寸/Ribbon 分组。基线 `v0.1.7`（`2dfe13a`）。
+
+### Fixed
+- **幂等矩阵暴露并修复 3 处往返缺陷**：
+  1. `hardBreak` 序列化为 `' \\ \n'`（空格+反斜杠+空格+换行），解析时被 `\ ` 转义为空格并丢反斜杠，二次序列化不一致；改为 Typst 合法行尾反斜杠 `\\\n`，`parseInline` 还原 `hardBreak` 节点。
+  2. 嵌套列表被压平：`serializeBlock` 只包装 `listItem` 的 `paragraph`，解析只认顶层列表行；新增 `serializeListItems`（2 空格缩进）与 `parseListBlock`（按缩进递归），3 层有序/无序混排结构保留。
+  3. `textStyle` 多属性（font/size/color）输出组合 `#text(...)` 但解析拆成独立 mark，二次序列化漂移；且 `fontSize` 字符串会输出非法 `size: zh:4.5`。改为按 font→size→color 规范嵌套 + `normalizeTextStyleFontSize`。
+- 复核并收窄 verify-core 默认模板残留扫描：由 `#[cfg(test)]` 之前整段改为精确截取 `default_typst_source` 函数体（`pub(crate) fn default_typst_source` 至 `record_recent` 之间）。
+
+### Added
+- **幂等矩阵（verify-core §30）**：13 类样本（`tests/fixtures/*.typ` + `*.expected.typ`）：空文档、默认空白、中英混排、多级标题+连续列表、3 层嵌套列表、空单元格表格、图片题注、行内/块级公式、脚注+链接、特殊字符全集（硬换行/连续空格/词中加粗/引号书名号/行首标记）、marks 组合、目录+分页+引用+代码块、空标题空题注图片。断言：`serialize(parse(serialize(M)))===serialize(M)`、二次往返模型（含 marks）一致、`.typz` 保存→重开→再保存无漂移、preamble 无重复注入、夹具一致性。`scripts/fixture-samples.mjs` + `npm run fixtures:gen` 生成夹具。
+- **一键回归 `npm run verify:all`**（`scripts/verify-all.mjs`）：串行 build → verify-core → verify-dom → cargo check → cargo test --release；失败立即打印失败阶段并退出。
+- **verify-dom 228 项**：新增分页预览与编辑态互斥、光标页估算、编译失败保留上次成功且布局回退、布局度量纯函数与 11 个 CSS 变量 SSR 断言。
+- **测量驱动布局**：Rust `compile_pages` 复用同一次编译输出第 1 页 `metrics{widthPt,heightPt,baselines[{baselinePt,sizePt}]}`；`pageGeometry.ts` 新增 `parsePageMarginsPt`、`extractLayoutMetrics`（行距/段前后/页容量/字号行高映射）、`buildLayoutCssVars`（`--td-line-height`、`--td-para-before`、`--td-para-after`、`--td-page-width`、`--td-page-height`、`--td-margin-top/right/bottom/left`、`--td-page-capacity`、`--td-baseline-grid`）；`EditorPage` 注入 `.paper`，CSS 消费变量并保留 v0.1.7 常量回退；编译失败/度量缺失 `setLayoutMetrics(null)` 回退。
+- **实测校准**（`scripts/measure-layout.mjs`，Edge headless + Rust 度量钩子）：纯文本行距 14.05pt（18.73px）、段后 5.77pt 精确对齐（偏差 <0.05px）；绝对基线恒定偏移 3.36px；标题/列表最大 100.10px、表格 ≥10.69px 未达标——如实写入 `docs/tech-debt.md` #41–#45，未用魔法系数掩盖。
+- **文档**：`docs/verify-guide.md`（一键命令/断言位置/校准方法/实测表）、`docs/word-reference.md`（10 个能力域 Word 对照）；更新 `docs/roadmap.md`、`docs/tech-debt.md`、`NOTICE.md`、`README.md`。
+
+### Tests
+- `verify-core` 32/32；`verify-dom` 228 项；`cargo test --release` 20/20；`npm run verify:all` 5 阶段 PASS；NSIS + MSI 重新打包。
+
 ## 0.1.7 (2026-12-31)
 
 止血版：只修 v0.1.6 暴露的三个缺陷，不新增功能、不改 UI 视觉、不改 `.typz` 格式。基线 `v0.1.6`（`79e953c`）。
