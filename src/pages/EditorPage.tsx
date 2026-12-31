@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/core';
 import { Ribbon } from '../components/Ribbon';
 import type { EditMode, RibbonTab } from '../components/Ribbon';
+import { FindReplacePanel, InsertTableDialog } from '../components/FindReplacePanel';
+import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
 import type { RevisionMeta } from '../editor/extensions';
 import { computeSelectionState } from '../editor/selection';
 import type { SelectionState } from '../editor/selection';
+import { applyFindQuery, findMatches, replaceAllMatches } from '../editor/findHighlight';
+import { lineDiff } from '../editor/textDiff';
+import type { DiffLine } from '../editor/textDiff';
 import {
   applySettingsToPreamble,
   documentTypographyFromPreamble,
@@ -17,7 +22,15 @@ import {
 } from '../editor/typstModel';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
-import type { CommentItem, DocumentFile, EditorGuard, Settings, SidecarData, SuggestionItem } from '../services/types';
+import type {
+  CommentItem,
+  DocumentFile,
+  EditorGuard,
+  Settings,
+  SidecarData,
+  SnapshotInfo,
+  SuggestionItem,
+} from '../services/types';
 
 interface EditorPageProps {
   doc: DocumentFile;
@@ -62,6 +75,7 @@ export function EditorPage({
 }: EditorPageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
+  const localGuardRef = useRef<EditorGuard | null>(null);
   const trackChangesRef = useRef({ enabled: false, author: APP_AUTHOR });
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
@@ -98,6 +112,18 @@ export function EditorPage({
   const [zoom, setZoom] = useState(settings.canvasZoom);
   const [fullscreen, setFullscreen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [findOpen, setFindOpen] = useState(false);
+  const [findMode, setFindMode] = useState<'find' | 'replace'>('find');
+  const [findCase, setFindCase] = useState(false);
+  const [findActive, setFindActive] = useState(0);
+  const [replaceText, setReplaceText] = useState('');
+  const [insertTableOpen, setInsertTableOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [selectedSnapshot, setSelectedSnapshot] = useState<string | null>(null);
+  const [snapshotBase, setSnapshotBase] = useState('');
+  const snapshotsKey = doc.isDraft ? (doc.assetsDir ?? doc.path) : doc.path;
   const [dirty, setDirty] = useState(false);
   const [saveStatus, setSaveStatus] = useState('已保存');
   const [previewSvg, setPreviewSvg] = useState<string | null>(null);
@@ -126,7 +152,7 @@ export function EditorPage({
 
   // 向 App 注册关闭询问 / 快照还原钩子
   useEffect(() => {
-    onRegisterGuard({
+    const guard: EditorGuard = {
       isDirty: () => dirty,
       getState: () => ({ content: currentSource(), sidecar: sidecar() }),
       discard: () => {
@@ -144,8 +170,13 @@ export function EditorPage({
         setEditorTick((n) => n + 1);
         onNotify('已还原到所选快照，请确认后保存');
       },
-    });
-    return () => onRegisterGuard(null);
+    };
+    localGuardRef.current = guard;
+    onRegisterGuard(guard);
+    return () => {
+      localGuardRef.current = null;
+      onRegisterGuard(null);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, currentSource, sidecar, onRegisterGuard, settings, docTitle, onNotify]);
 
@@ -257,14 +288,25 @@ export function EditorPage({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 's') {
         e.preventDefault();
         void doSave();
+      } else if ((e.ctrlKey || e.metaKey) && key === 'f') {
+        e.preventDefault();
+        setFindMode('find');
+        setFindOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && key === 'h') {
+        e.preventDefault();
+        if (mode !== 'view') {
+          setFindMode('replace');
+          setFindOpen(true);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [doSave]);
+    return () =>     window.removeEventListener('keydown', onKey);
+  }, [doSave, mode]);
 
   const jumpToText = useCallback((needle: string) => {
     const editor = editorRef.current;
@@ -301,6 +343,118 @@ export function EditorPage({
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, editorTick]);
+
+  // 查找高亮与匹配位置（与导航「结果」共用 searchQuery，互不破坏）
+  const findQuery = useMemo(
+    () => ({ text: searchQuery, caseSensitive: findCase }),
+    [searchQuery, findCase],
+  );
+  const matches = useMemo(
+    () => (editorInstance ? findMatches(editorInstance.state.doc, findQuery) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editorInstance, editorTick, findQuery],
+  );
+  useEffect(() => {
+    if (editorInstance) applyFindQuery(editorInstance, findQuery);
+  }, [editorInstance, findQuery]);
+
+  const goToMatch = useCallback(
+    (delta: number) => {
+      if (matches.length === 0) {
+        onNotify('无匹配结果');
+        return;
+      }
+      const next = (findActive + delta + matches.length) % matches.length;
+      setFindActive(next);
+      const m = matches[next];
+      editorRef.current?.chain().focus().setTextSelection({ from: m.from, to: m.to }).scrollIntoView().run();
+    },
+    [matches, findActive, onNotify],
+  );
+
+  const replaceOne = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor || matches.length === 0 || mode === 'view') return;
+    const idx = findActive % matches.length;
+    const m = matches[idx];
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from: m.from, to: m.to })
+      .insertContent(replaceText)
+      .run();
+    setFindActive(Math.max(0, Math.min(idx, matches.length - 2)));
+    setEditorTick((n) => n + 1);
+  }, [matches, findActive, replaceText, mode]);
+
+  const replaceAll = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor || mode === 'view') return;
+    const count = replaceAllMatches(editor, findQuery, replaceText);
+    onNotify(count > 0 ? `已替换 ${count} 处` : '无匹配结果');
+    setEditorTick((n) => n + 1);
+  }, [findQuery, replaceText, mode, onNotify]);
+
+  // 本地版本快照列表与 diff
+  const refreshSnapshots = useCallback(() => {
+    void bridge.listSnapshots(snapshotsKey).then(setSnapshots).catch(() => {});
+  }, [snapshotsKey]);
+  useEffect(() => {
+    if (sideTab === 'history') refreshSnapshots();
+  }, [sideTab, saveStatus, refreshSnapshots]);
+
+  const snapshotDiff: DiffLine[] = useMemo(
+    () => (selectedSnapshot ? lineDiff(snapshotBase, currentSource()) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedSnapshot, snapshotBase, editorTick, preamble],
+  );
+
+  const selectSnapshot = useCallback(
+    async (id: string) => {
+      try {
+        const res = await bridge.readSnapshot(snapshotsKey, id);
+        setSelectedSnapshot(id);
+        setSnapshotBase(res.mainTyp);
+      } catch (e) {
+        onNotify(`读取快照失败：${String(e)}`);
+      }
+    },
+    [snapshotsKey, onNotify],
+  );
+
+  const restoreSnapshot = useCallback(
+    async (id: string) => {
+      try {
+        const res = await bridge.restoreSnapshot(
+          snapshotsKey,
+          id,
+          currentSource(),
+          sidecar(),
+          doc.assetsDir ?? null,
+        );
+        const parsedSidecar = res.stateJson ? (JSON.parse(res.stateJson) as SidecarData) : null;
+        localGuardRef.current?.loadContent(res.mainTyp, parsedSidecar);
+        refreshSnapshots();
+        setSelectedSnapshot(null);
+      } catch (e) {
+        onNotify(`还原快照失败：${String(e)}`);
+      }
+    },
+    [snapshotsKey, currentSource, sidecar, doc.assetsDir, refreshSnapshots, onNotify],
+  );
+
+  const doPrint = useCallback(async () => {
+    setPrintBusy(true);
+    try {
+      const pdf = await bridge.preparePrintPdf(currentSource(), doc.assetsDir ?? null);
+      await bridge.openInShell(pdf);
+      onNotify('已生成打印 PDF 并用系统默认程序打开');
+    } catch (e) {
+      onNotify(`打印失败：${String(e)}`);
+    } finally {
+      setPrintBusy(false);
+    }
+  }, [currentSource, doc.assetsDir, onNotify]);
 
   const addComment = useCallback(() => {
     const editor = editorRef.current;
@@ -454,6 +608,20 @@ export function EditorPage({
           editorRef.current?.chain().focus().setLink({ href: url }).run();
           setDirty(true);
         }}
+        onInsertTable={() => {
+          if (mode !== 'view') setInsertTableOpen(true);
+        }}
+        onFind={() => {
+          setFindMode('find');
+          setFindOpen(true);
+        }}
+        onReplace={() => {
+          if (mode !== 'view') {
+            setFindMode('replace');
+            setFindOpen(true);
+          }
+        }}
+        onPrint={() => setPrintOpen(true)}
         onExportPdf={() => void onExportPdf(currentSource())}
         onSave={() => void doSave()}
         onSaveAs={(format) => void onSaveAs(format, currentSource(), sidecar())}
@@ -552,9 +720,76 @@ export function EditorPage({
             onAcceptSuggestion={(id) => resolveSuggestion(id, true)}
             onRejectSuggestion={(id) => resolveSuggestion(id, false)}
             onTypzHint={() => onNotify('批注与未决建议仅能完整保存在 .typz；请用「另存 .typz」')}
+            snapshots={snapshots}
+            selectedSnapshot={selectedSnapshot}
+            snapshotDiff={snapshotDiff}
+            onSelectSnapshot={(id) => void selectSnapshot(id)}
+            onRestoreSnapshot={(id) => void restoreSnapshot(id)}
+            onCleanupSnapshots={() => {
+              void bridge.cleanupSnapshots(snapshotsKey).then((count) => {
+                refreshSnapshots();
+                setSelectedSnapshot(null);
+                onNotify(`已清理 ${count} 个快照`);
+              });
+            }}
           />
         )}
       </div>
+
+      {findOpen && (
+        <FindReplacePanel
+          mode={findMode}
+          onModeChange={setFindMode}
+          query={searchQuery}
+          onQueryChange={(q) => {
+            setSearchQuery(q);
+            setFindActive(0);
+          }}
+          replaceText={replaceText}
+          onReplaceTextChange={setReplaceText}
+          caseSensitive={findCase}
+          onCaseSensitiveChange={(v) => {
+            setFindCase(v);
+            setFindActive(0);
+          }}
+          matches={matches}
+          activeIndex={findActive}
+          onPrev={() => goToMatch(-1)}
+          onNext={() => goToMatch(1)}
+          onReplaceOne={replaceOne}
+          onReplaceAll={replaceAll}
+          onClose={() => setFindOpen(false)}
+        />
+      )}
+
+      {insertTableOpen && (
+        <InsertTableDialog
+          onInsert={(rows, cols, withHeader) => {
+            setInsertTableOpen(false);
+            if (mode === 'view') return;
+            editorRef.current
+              ?.chain()
+              .focus()
+              .insertTable({ rows, cols, withHeaderRow: withHeader })
+              .run();
+            setDirty(true);
+            setSaveStatus('未保存');
+            setEditorTick((n) => n + 1);
+            onNotify(`已插入 ${rows} 行 × ${cols} 列表格`);
+          }}
+          onClose={() => setInsertTableOpen(false)}
+        />
+      )}
+
+      {printOpen && (
+        <PrintPreviewDialog
+          svg={previewSvg}
+          diagnostics={diagnostics}
+          busy={printBusy}
+          onPrint={() => void doPrint()}
+          onClose={() => setPrintOpen(false)}
+        />
+      )}
     </div>
   );
 }

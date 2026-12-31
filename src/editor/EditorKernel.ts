@@ -12,6 +12,7 @@ import type { JSONContent } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import { editorExtensions } from './extensions';
 import type { TrackChangesState } from './extensions';
+import { FindHighlightExtension } from './findHighlight';
 
 export interface EditorKernelOptions {
   element: HTMLElement;
@@ -26,7 +27,7 @@ export interface EditorKernelOptions {
 export function createEditorKernel(options: EditorKernelOptions): Editor {
   return new Editor({
     element: options.element,
-    extensions: editorExtensions(options.trackChanges),
+    extensions: [...editorExtensions(options.trackChanges), FindHighlightExtension],
     content: options.content,
     editable: options.editable ?? true,
     onUpdate: ({ editor }) => options.onUpdate?.(editor.getJSON()),

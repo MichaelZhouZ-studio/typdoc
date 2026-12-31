@@ -1,7 +1,9 @@
-import type { CommentItem, SuggestionItem } from '../services/types';
+import type { DiffLine } from '../editor/textDiff';
+import type { CommentItem, SnapshotInfo, SuggestionItem } from '../services/types';
+import { formatDateTime } from '../services/defaults';
 
 export type NavTab = 'headings' | 'pages' | 'results';
-export type SideTab = 'comments' | 'review' | 'preview';
+export type SideTab = 'comments' | 'review' | 'preview' | 'history';
 
 export interface HeadingEntry {
   level: number;
@@ -105,6 +107,12 @@ interface SidePanelProps {
   onRejectSuggestion: (id: string) => void;
   onTypzHint: () => void;
   isTypz: boolean;
+  snapshots: SnapshotInfo[];
+  selectedSnapshot: string | null;
+  snapshotDiff: DiffLine[];
+  onSelectSnapshot: (id: string) => void;
+  onRestoreSnapshot: (id: string) => void;
+  onCleanupSnapshots: () => void;
 }
 
 export function SidePanel({
@@ -123,19 +131,25 @@ export function SidePanel({
   onRejectSuggestion,
   onTypzHint,
   isTypz,
+  snapshots,
+  selectedSnapshot,
+  snapshotDiff,
+  onSelectSnapshot,
+  onRestoreSnapshot,
+  onCleanupSnapshots,
 }: SidePanelProps) {
   return (
     <aside className="side-panel" aria-label="侧栏">
       <div className="side-panel-head">
         <div style={{ display: 'flex', gap: 4 }}>
-          {(['comments', 'review', 'preview'] as SideTab[]).map((t) => (
+          {(['comments', 'review', 'preview', 'history'] as SideTab[]).map((t) => (
             <button
               key={t}
               type="button"
               className={`btn tool${tab === t ? ' active' : ''}`}
               onClick={() => onTabChange(t)}
             >
-              {{ comments: '批注', review: '审阅', preview: '预览' }[t]}
+              {{ comments: '批注', review: '审阅', preview: '预览', history: '版本历史' }[t]}
             </button>
           ))}
         </div>
@@ -217,6 +231,47 @@ export function SidePanel({
               <div className="empty-state" style={{ padding: 14 }}>
                 {compileOk ? '正在生成预览…' : '保留上次成功预览；修复编译错误后自动刷新'}
               </div>
+            )}
+          </>
+        )}
+
+        {tab === 'history' && (
+          <>
+            <div className="item-meta" style={{ marginBottom: 8 }}>
+              本地明文快照（按保存 / 自动保存生成，不污染 .typz 本体）
+            </div>
+            <button type="button" className="btn" style={{ width: '100%', marginBottom: 8 }} onClick={onCleanupSnapshots}>
+              清理此文档的全部快照
+            </button>
+            {snapshots.length === 0 ? (
+              <div className="empty-state" style={{ padding: 14 }}>
+                暂无快照；保存文档后自动生成
+              </div>
+            ) : (
+              snapshots.map((s) => (
+                <div key={s.id} className="panel-item" style={{ borderColor: selectedSnapshot === s.id ? 'var(--accent)' : undefined }}>
+                  <div className="item-meta">
+                    {formatDateTime(s.createdAt)} · {s.bytes} 字节{s.hasSidecar ? ' · 含 sidecar' : ''}
+                  </div>
+                  <div className="panel-item-actions">
+                    <button type="button" className="btn tool" onClick={() => onSelectSnapshot(s.id)}>
+                      {selectedSnapshot === s.id ? '已选中' : '查看 diff'}
+                    </button>
+                    <button type="button" className="btn primary" onClick={() => onRestoreSnapshot(s.id)}>
+                      还原到此版本
+                    </button>
+                  </div>
+                  {selectedSnapshot === s.id && (
+                    <pre className="snapshot-diff">
+                      {snapshotDiff.map((line, idx) => (
+                        <div key={idx} className={`diff-${line.kind}`}>
+                          {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '} {line.text}
+                        </div>
+                      ))}
+                    </pre>
+                  )}
+                </div>
+              ))
             )}
           </>
         )}

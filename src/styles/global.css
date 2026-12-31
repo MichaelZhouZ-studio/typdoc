@@ -1072,3 +1072,131 @@ textarea:focus {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* v0.0.4：查找替换、表格、版本快照 diff、打印预览 */
+.typdoc-find-hit {
+  background: #ffe89a;
+  outline: 1px solid #d8a400;
+  border-radius: 2px;
+}
+
+.find-panel {
+  position: fixed;
+  top: 96px;
+  right: 24px;
+  z-index: 40;
+  width: 480px;
+  max-width: calc(100vw - 48px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  padding: 8px 10px 10px;
+}
+.find-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.find-status {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: right;
+  margin-right: 6px;
+}
+.find-panel-body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.find-panel-body input[type='text'] {
+  flex: 1;
+  min-width: 0;
+}
+.find-case {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.paper .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 10px 0;
+  table-layout: fixed;
+}
+.paper .ProseMirror th,
+.paper .ProseMirror td {
+  border: 1px solid var(--border-strong, #9aa5b1);
+  padding: 4px 6px;
+  min-width: 44px;
+  vertical-align: top;
+  font-size: 0.9em;
+}
+.paper .ProseMirror th {
+  background: var(--surface-alt, #e9eef4);
+  font-weight: 600;
+}
+.paper .ProseMirror .selectedCell:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(31, 94, 168, 0.12);
+  pointer-events: none;
+}
+
+.snapshot-diff {
+  margin: 8px 0 0;
+  padding: 6px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  background: var(--surface-alt, #f4f6f8);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+}
+.snapshot-diff .diff-add { color: #1a7f37; }
+.snapshot-diff .diff-del { color: #c0392b; }
+.snapshot-diff .diff-same { color: var(--text-muted); }
+
+.print-modal {
+  max-width: min(860px, 94vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+.print-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.print-preview-sheet {
+  flex: 1;
+  min-height: 360px;
+  overflow: auto;
+  background: #e5e7eb;
+  border: 1px solid var(--border);
+  padding: 16px;
+  display: flex;
+  justify-content: center;
+}
+.print-preview-sheet svg {
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  max-width: 100%;
+  height: auto;
+}
+@media print {
+  .app-shell, .toast, .modal-backdrop > .modal > .print-modal-head { display: none !important; }
+  .print-modal { box-shadow: none; border: none; max-width: none; max-height: none; }
+  .print-preview-sheet { background: #fff; padding: 0; border: none; }
+}

@@ -24,6 +24,9 @@ function loadTS(rel) {
 
 const diffMod = loadTS('../src/editor/revisionDiff.ts');
 const model = loadTS('../src/editor/typstModel.ts');
+const findMod = loadTS('../src/editor/findHighlight.ts');
+const textDiff = loadTS('../src/editor/textDiff.ts');
+const plugins = loadTS('../src/plugins/manifests.ts');
 
 // 1. 插入修订：在「你好」中间插入 X
 const before = { text: '你好', positions: [1, 2] };
@@ -75,4 +78,51 @@ assert.deepEqual(model.documentTypographyFromPreamble(updated, settings), {
   font: 'SimSun', sizeValue: 'zh:4.5', sizePt: 12, zhArg: 4.5,
 });
 
-console.log('verify-core: 5/5 PASS');
+// 6. 表格序列化 → 反解析往返（中文表头与单元格）
+const tableDoc = {
+  type: 'doc',
+  content: [{
+    type: 'table',
+    content: [
+      { type: 'tableRow', content: [
+        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '姓名' }] }] },
+        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '成绩' }] }] },
+      ] },
+      { type: 'tableRow', content: [
+        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '张三' }] }] },
+        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '95' }] }] },
+      ] },
+    ],
+  }],
+};
+const tableTyp = model.serializeModelToTypst([], tableDoc);
+assert.ok(tableTyp.includes('#table(') && tableTyp.includes('columns: 2'));
+const tableParsed = model.parseTypstToModel(tableTyp);
+assert.equal(tableParsed.doc.content[0].type, 'table');
+assert.equal(tableParsed.doc.content[0].content.length, 2);
+assert.equal(tableParsed.doc.content[0].content[0].content[0].content[0].content[0].text, '姓名');
+assert.equal(tableParsed.doc.content[0].content[1].content[1].content[0].content[0].text, '95');
+
+// 7. 外部复杂表格按 verbatimBlock 原样保留
+const externalTyp = '#table(columns: (1fr, 2fr), table.header([A], [B]), [1], [2])\n';
+const externalParsed = model.parseTypstToModel(externalTyp);
+assert.equal(externalParsed.doc.content[0].type, 'verbatimBlock');
+assert.ok(externalParsed.doc.content[0].attrs.source.includes('table.header'));
+
+// 8. 查找匹配（区分大小写 + 中文）
+const fakeDoc = { descendants(fn) {
+  fn({ isText: true, text: '中文 Test test 中文' }, 1);
+} };
+assert.equal(findMod.findMatches(fakeDoc, { text: '中文', caseSensitive: false }).length, 2);
+assert.equal(findMod.findMatches(fakeDoc, { text: 'test', caseSensitive: true }).length, 1);
+assert.equal(findMod.findMatches(fakeDoc, { text: 'test', caseSensitive: false }).length, 2);
+
+// 9. 快照行 diff 与插件入口空壳声明
+const d = textDiff.lineDiff('a\nb\nc', 'a\nB\nc');
+assert.ok(d.some((x) => x.kind === 'del' && x.text === 'b'));
+assert.ok(d.some((x) => x.kind === 'add' && x.text === 'B'));
+const host = plugins.createPluginHost();
+assert.equal(host.contributions().length, 4);
+assert.equal(host.contributions('ribbonButton').length, 2);
+
+console.log('verify-core: 9/9 PASS');

@@ -8,6 +8,7 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import Underline from '@tiptap/extension-underline';
 import StarterKit from '@tiptap/starter-kit';
+import { TableKit } from '@tiptap/extension-table';
 import { computeRevisionDiff, flattenTextWithPositions } from './revisionDiff';
 
 export interface TrackChangesState {
@@ -206,6 +207,8 @@ export function editorExtensions(trackChanges?: TrackChangesState) {
     Link.configure({ openOnClick: false, autolink: false }),
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     TypstImage,
+    // 表格基础：行/列/单元格由 TipTap 管理；不做合并单元格、嵌套表格或复杂边框
+    TableKit.configure({ table: { resizable: false } }),
     VerbatimBlock,
     CommentMark,
     SuggestionMark,

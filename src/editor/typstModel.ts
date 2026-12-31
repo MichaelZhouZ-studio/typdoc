@@ -232,6 +232,22 @@ function serializeBlock(node: DocNode): string {
       return '```\n' + (node.content ?? []).map((c) => c.text ?? '').join('') + '\n```';
     case 'image':
       return serializeInline(node);
+    case 'table': {
+      const rows = node.content ?? [];
+      const cols = Math.max(0, ...rows.map((r) => (r.content ?? []).length));
+      if (cols === 0) return '';
+      const cells = rows.flatMap((row) =>
+        Array.from({ length: cols }, (_, idx) => {
+          const cell = (row.content ?? [])[idx];
+          const text = (cell?.content ?? [])
+            .map((p) => serializeInline({ type: 'paragraph', content: p.content }))
+            .filter(Boolean)
+            .join(' ');
+          return `  [${text}],`;
+        }),
+      );
+      return `#table(\n  columns: ${cols},\n${cells.join('\n')}\n)`;
+    }
     case 'verbatimBlock':
       return String(node.attrs?.source ?? '');
     case 'horizontalRule':
@@ -324,6 +340,80 @@ function parseInline(raw: string): DocNode[] {
 
 const PREAMBLE_LINE = /^\s*#(import|set|let|show|show:\s)/;
 
+/**
+ * 仅反解析 TypDoc 自己生成的简单 `#table(columns: N, [..], ...)`；
+ * 外部复杂表格（含函数、计算的列宽、合并单元格等）返回 null 并由 verbatimBlock 原样保留。
+ */
+function parseTypstTable(lines: string[], start: number): { node: DocNode; next: number } | null {
+  if (!/^\s*#table\(\s*$/.test(lines[start])) return null;
+  const collected: string[] = [];
+  let i = start;
+  while (i < lines.length && i < start + 500) {
+    collected.push(lines[i]);
+    if (lines[i].trim() === ')') {
+      i += 1;
+      break;
+    }
+    i += 1;
+  }
+  const body = collected.join('\n');
+  const header = /^#table\(\s*columns:\s*(\d+)\s*,/.exec(body.trim());
+  if (!header) return null;
+  const cols = Number(header[1]);
+  if (!Number.isInteger(cols) || cols < 1 || cols > 30) return null;
+  let pos = header[0].length;
+  const cells: string[] = [];
+  while (pos < body.length) {
+    const ch = body[pos];
+    if (ch === ' ' || ch === '\n' || ch === '\t' || ch === ',') {
+      pos += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (body.slice(pos + 1).trim().length === 0) break;
+      return null;
+    }
+    if (ch !== '[') return null;
+    pos += 1;
+    let depth = 1;
+    let inner = '';
+    while (pos < body.length && depth > 0) {
+      const c = body[pos];
+      if (c === '\\' && pos + 1 < body.length) {
+        inner += c + body[pos + 1];
+        pos += 2;
+        continue;
+      }
+      if (c === '[') depth += 1;
+      else if (c === ']') {
+        depth -= 1;
+        if (depth === 0) {
+          pos += 1;
+          break;
+        }
+      }
+      inner += c;
+      pos += 1;
+    }
+    if (depth !== 0) return null;
+    cells.push(inner);
+  }
+  if (cells.length === 0 || cells.length % cols !== 0) return null;
+  const rows: DocNode[] = [];
+  for (let r = 0; r < cells.length / cols; r += 1) {
+    const rowCells: DocNode[] = [];
+    for (let c = 0; c < cols; c += 1) {
+      const text = cells[r * cols + c];
+      rowCells.push({
+        type: r === 0 ? 'tableHeader' : 'tableCell',
+        content: [{ type: 'paragraph', content: parseInline(text) }],
+      });
+    }
+    rows.push({ type: 'tableRow', content: rowCells });
+  }
+  return { node: { type: 'table', content: rows }, next: i };
+}
+
 /** 外部 .typ 反解析为 TipTap 文档模型；无法建模的指令行保留为 verbatimBlock。 */
 export function parseTypstToModel(source: string): {
   preamble: string[];
@@ -403,6 +493,12 @@ export function parseTypstToModel(source: string): {
         i += 1;
       }
       content.push({ type: listType, content: items });
+      continue;
+    }
+    const table = parseTypstTable(bodyLines, i);
+    if (table) {
+      content.push(table.node);
+      i = table.next;
       continue;
     }
     // 无法建模的独立 Typst 指令 / 公式等：原样保留，不覆盖

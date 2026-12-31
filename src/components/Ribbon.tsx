@@ -25,6 +25,10 @@ interface RibbonProps {
   onAddComment: () => void;
   onInsertImage: () => void;
   onInsertLink: () => void;
+  onInsertTable: () => void;
+  onFind: () => void;
+  onReplace: () => void;
+  onPrint: () => void;
   onExportPdf: () => void;
   onSave: () => void;
   onSaveAs: (format: 'typ' | 'typz') => void;
@@ -89,6 +93,7 @@ export function Ribbon(props: RibbonProps) {
         <button type="button" className="btn tool" title="保存 (Ctrl+S)" onClick={props.onSave}>保存</button>
         <button type="button" className="btn tool" title="另存为 .typ" onClick={() => props.onSaveAs('typ')}>另存 .typ</button>
         <button type="button" className="btn tool" title="另存为 .typz" onClick={() => props.onSaveAs('typz')}>另存 .typz</button>
+        <button type="button" className="btn tool" title="打印预览（文件→打印）" onClick={props.onPrint}>打印预览</button>
         <button type="button" className="btn tool" title="导出 PDF" onClick={props.onExportPdf}>导出 PDF</button>
         <span style={{ width: 8 }} />
         {(['home', 'insert', 'view', 'review'] as RibbonTab[]).map((t) => (
@@ -188,6 +193,12 @@ export function Ribbon(props: RibbonProps) {
             </div>
 
             <div className="ribbon-group">
+              <Tool label="查找 (Ctrl+F)" onClick={props.onFind}>🔍 查找</Tool>
+              <Tool label="替换 (Ctrl+H)" disabled={readonly} onClick={props.onReplace}>替换</Tool>
+              <span className="ribbon-group-label">编辑</span>
+            </div>
+
+            <div className="ribbon-group">
               <Tool label="撤销" disabled={readonly || !editor?.can().undo()} onClick={() => chain()?.undo().run()}>↶</Tool>
               <Tool label="重做" disabled={readonly || !editor?.can().redo()} onClick={() => chain()?.redo().run()}>↷</Tool>
             </div>
@@ -199,8 +210,19 @@ export function Ribbon(props: RibbonProps) {
             <div className="ribbon-group">
               <Tool label="插入图片（复制到 assets/）" disabled={readonly} onClick={props.onInsertImage}>🖼 图片</Tool>
               <Tool label="插入链接" disabled={readonly} onClick={props.onInsertLink}>🔗 链接</Tool>
-              <span className="ribbon-group-label">（表格留待 v0.0.4）</span>
+              <Tool label="插入表格（指定行列）" disabled={readonly} onClick={props.onInsertTable}>▦ 表格</Tool>
+              <span className="ribbon-group-label">插入</span>
             </div>
+            {editor?.isActive('table') && (
+              <div className="ribbon-group">
+                <Tool label="在下方插入行" disabled={readonly} onClick={() => chain()?.addRowAfter().run()}>＋行</Tool>
+                <Tool label="删除当前行" disabled={readonly} onClick={() => chain()?.deleteRow().run()}>－行</Tool>
+                <Tool label="在右侧插入列" disabled={readonly} onClick={() => chain()?.addColumnAfter().run()}>＋列</Tool>
+                <Tool label="删除当前列" disabled={readonly} onClick={() => chain()?.deleteColumn().run()}>－列</Tool>
+                <Tool label="删除表格" disabled={readonly} onClick={() => chain()?.deleteTable().run()}>删除表格</Tool>
+                <span className="ribbon-group-label">表格布局（不做合并单元格）</span>
+              </div>
+            )}
           </>
         )}
 

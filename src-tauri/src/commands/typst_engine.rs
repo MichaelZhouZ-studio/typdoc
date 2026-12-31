@@ -283,4 +283,14 @@ mod tests {
         assert!(svg.contains("<svg"), "未生成 SVG 预览");
         assert!(svg.contains("path") || svg.contains("text"), "SVG 内容为空");
     }
+
+    #[test]
+    fn real_typst_renders_chinese_table() {
+        let mut source = crate::commands::settings::default_typst_source("表格测试", &Settings::default());
+        source.push_str("#table(\n  columns: 2,\n  [姓名], [成绩],\n  [张三], [95],\n)\n");
+        let (doc, diagnostics) = compile_document(source, None);
+        assert!(doc.is_some(), "中文表格编译失败: {:?}", diagnostics);
+        let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
+        assert!(svg.contains("<svg"), "表格未生成 SVG");
+    }
 }
