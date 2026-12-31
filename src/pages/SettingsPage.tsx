@@ -9,7 +9,15 @@ import {
 } from '../services/defaults';
 import { buildFontChoices } from '../services/fonts';
 import type { Settings } from '../services/types';
-import { THEME_OPTIONS } from '../theme/themes';
+import {
+  parseThemeToken,
+  SCHEME_OPTIONS,
+  SKIN_OPTIONS,
+  themeSummary,
+  toThemeToken,
+} from '../theme/themes';
+import type { ThemeScheme, ThemeSkin } from '../theme/themes';
+import { useTheme } from '../theme/ThemeProvider';
 
 type Category = 'general' | 'display' | 'save' | 'language' | 'advanced' | 'about';
 
@@ -82,6 +90,10 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [category, setCategory] = useState<Category>('general');
   const [draft, setDraft] = useState<Settings>(settings);
+  const { systemDark } = useTheme();
+  const themeChoice = parseThemeToken(draft.theme);
+  const setThemeChoice = (patch: Partial<{ skin: ThemeSkin; scheme: ThemeScheme }>) =>
+    set('theme', toThemeToken({ ...themeChoice, ...patch }));
 
   useEffect(() => {
     setDraft(settings);
@@ -124,17 +136,42 @@ export function SettingsPage({
             <>
               <section className="options-group">
                 <h2 className="options-group-title">外观与界面</h2>
-                <Field label={zhCN.settings.appearance} hint={zhCN.settings.appearanceHint}>
+                <Field label={zhCN.settings.appearance} hint="皮肤与颜色模式自由组合；内置与液态玻璃都支持跟随系统">
                   <select
                     aria-label={zhCN.settings.appearance}
-                    value={draft.theme}
-                    onChange={(e) => set('theme', e.target.value as Settings['theme'])}
+                    value={themeChoice.skin}
+                    onChange={(e) => setThemeChoice({ skin: e.target.value as ThemeSkin })}
                   >
-                    {THEME_OPTIONS.map((o) => (
+                    {SKIN_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
+                  <select
+                    aria-label="颜色模式"
+                    style={{ marginLeft: 8 }}
+                    value={themeChoice.skin === 'classic-blue' ? 'light' : themeChoice.scheme}
+                    disabled={themeChoice.skin === 'classic-blue'}
+                    onChange={(e) => setThemeChoice({ scheme: e.target.value as ThemeScheme })}
+                  >
+                    {SCHEME_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.value === 'system'
+                          ? themeChoice.skin === 'glass'
+                            ? '跟随系统（液态玻璃）'
+                            : '跟随系统（内置）'
+                          : o.label}
+                      </option>
+                    ))}
+                  </select>
                 </Field>
+                <p className="field-hint" style={{ marginBottom: 10 }}>
+                  当前选择：{themeSummary(draft.theme, systemDark)}
+                  {themeChoice.skin === 'classic-blue'
+                    ? '。经典蓝为手动预设，不参与跟随系统。'
+                    : themeChoice.scheme === 'system'
+                      ? '。Windows 切换深浅色时实时响应，无需重启。'
+                      : ''}
+                </p>
                 <Field label={zhCN.settings.language}>
                   <select value={draft.language} disabled>
                     <option value="zh-CN">简体中文</option>

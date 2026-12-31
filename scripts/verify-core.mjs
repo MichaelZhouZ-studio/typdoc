@@ -817,4 +817,69 @@ for (const tab of ['插入（Insert）', '设计（Design）', '布局（Layout�
   assert.ok(featMapSrc.includes(tab), `覆盖表缺页签：${tab}`);
 }
 
-console.log('verify-core: 23/23 PASS (含 v0.1.5 阶段 B 几何/功能节点往返/设计布局/玻璃主题/单实例/文档断言)');
+// 24. 主题双跟随系统（v0.1.6）：皮肤 × 模式映射、旧设置迁移、DOM 预应用
+const theme = loadTS('../src/theme/themes.ts');
+const roundTrips = [
+  [{ skin: 'builtin', scheme: 'light' }, 'light'],
+  [{ skin: 'builtin', scheme: 'dark' }, 'dark'],
+  [{ skin: 'builtin', scheme: 'system' }, 'system'],
+  [{ skin: 'glass', scheme: 'light' }, 'glass-light'],
+  [{ skin: 'glass', scheme: 'dark' }, 'glass-dark'],
+  [{ skin: 'glass', scheme: 'system' }, 'glass-system'],
+  [{ skin: 'classic-blue', scheme: 'light' }, 'classic-blue'],
+];
+for (const [choice, token] of roundTrips) {
+  assert.equal(theme.toThemeToken(choice), token, `toThemeToken 应映射为 ${token}`);
+  const parsed = theme.parseThemeToken(token);
+  assert.equal(parsed.skin, choice.skin, `${token} 皮肤解析错误`);
+  if (choice.skin !== 'classic-blue') assert.equal(parsed.scheme, choice.scheme, `${token} 模式解析错误`);
+  assert.equal(theme.normalizeThemeToken(token), token, `${token} 归一化应保持不变`);
+}
+// 旧设置迁移：v0.1.5 的 6 个值 + 更老的 auto 全部不丢选择
+assert.deepEqual(theme.parseThemeToken('light'), { skin: 'builtin', scheme: 'light' });
+assert.deepEqual(theme.parseThemeToken('dark'), { skin: 'builtin', scheme: 'dark' });
+assert.deepEqual(theme.parseThemeToken('auto'), { skin: 'builtin', scheme: 'system' });
+assert.equal(theme.normalizeThemeToken('auto'), 'system', '旧 auto 迁移为 system');
+assert.deepEqual(theme.parseThemeToken('classic-blue'), { skin: 'classic-blue', scheme: 'light' });
+assert.deepEqual(theme.parseThemeToken('glass-light'), { skin: 'glass', scheme: 'light' });
+assert.deepEqual(theme.parseThemeToken('glass-dark'), { skin: 'glass', scheme: 'dark' });
+assert.equal(theme.normalizeThemeToken('unknown-token'), 'light', '未知值回退内置浅色');
+// 双跟随系统解析
+assert.equal(theme.resolveTheme('system', true), 'dark');
+assert.equal(theme.resolveTheme('system', false), 'light');
+assert.equal(theme.resolveTheme('glass-system', true), 'glass-dark', '液态玻璃跟随系统深色');
+assert.equal(theme.resolveTheme('glass-system', false), 'glass-light', '液态玻璃跟随系统浅色');
+// 非跟随项不随系统变化；经典蓝为手动预设
+assert.equal(theme.resolveTheme('light', true), 'light');
+assert.equal(theme.resolveTheme('glass-light', true), 'glass-light');
+assert.equal(theme.resolveTheme('glass-dark', false), 'glass-dark');
+assert.equal(theme.resolveTheme('classic-blue', true), 'classic-blue', '经典蓝不参与跟随系统');
+assert.equal(theme.resolveTheme('classic-blue', false), 'classic-blue');
+assert.equal(theme.followsSystem('system'), true);
+assert.equal(theme.followsSystem('auto'), true);
+assert.equal(theme.followsSystem('glass-system'), true);
+assert.equal(theme.followsSystem('light'), false);
+assert.equal(theme.followsSystem('glass-dark'), false);
+assert.equal(theme.followsSystem('classic-blue'), false);
+// 文案明确表达两套跟随系统
+assert.ok(theme.themeSummary('system', false).includes('内置 · 跟随系统'), '应明确显示 内置·跟随系统');
+assert.ok(theme.themeSummary('glass-system', true).includes('液态玻璃 · 跟随系统'), '应明确显示 液态玻璃·跟随系统');
+assert.ok(theme.themeSummary('classic-blue', true).includes('手动预设'), '经典蓝需标注手动预设');
+// applyThemeToDom 写入 data-theme / data-theme-mode
+globalThis.document = { documentElement: { dataset: {} } };
+assert.equal(theme.applyThemeToDom('glass-system', true), 'glass-dark');
+assert.equal(globalThis.document.documentElement.dataset.theme, 'glass-dark');
+assert.equal(globalThis.document.documentElement.dataset.themeMode, 'glass-system');
+assert.equal(theme.applyThemeToDom('system', true), 'dark');
+assert.equal(globalThis.document.documentElement.dataset.theme, 'dark');
+assert.equal(globalThis.document.documentElement.dataset.themeMode, 'system');
+delete globalThis.document;
+// 首帧预应用脚本需覆盖双跟随与经典蓝
+const indexHtml = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url)), 'utf8');
+assert.ok(indexHtml.includes("token === 'glass-system'") && indexHtml.includes("token === 'system'"), '首帧脚本需处理两套跟随系统');
+assert.ok(indexHtml.includes("'classic-blue'") && indexHtml.includes('dataset.themeMode'), '首帧脚本需处理经典蓝并写入 themeMode');
+const settingsPage6 = readFileSync(fileURLToPath(new URL('../src/pages/SettingsPage.tsx', import.meta.url)), 'utf8');
+assert.ok(settingsPage6.includes('跟随系统（内置）') && settingsPage6.includes('跟随系统（液态玻璃）'), '选项页需明确两套跟随系统文案');
+assert.ok(settingsPage6.includes('不参与跟随系统'), '选项页需说明经典蓝不参与跟随系统');
+
+console.log('verify-core: 24/24 PASS (含 v0.1.6 皮肤×模式双跟随主题/旧设置迁移/首帧预应用)');
