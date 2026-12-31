@@ -46,6 +46,76 @@ export function preambleFromSettings(settings: Settings, title: string): string[
   ];
 }
 
+/** 文档级字体/字号/纸张配置（从 preamble 读取，作为无显式 mark 时的默认值）。 */
+export interface DocumentTypography {
+  font: string;
+  sizeValue: string;
+  sizePt: number;
+  zhArg: number | null;
+}
+
+/**
+ * 将新的默认设置应用到已有文档的 preamble：
+ * 替换 `#set text(...)` 与 `#set page(...)`，保留 `#import` / `#set document` / 自定义 `#let`/`#show`。
+ */
+export function applySettingsToPreamble(
+  preamble: string[],
+  settings: Settings,
+  title: string,
+): string[] {
+  const base = preambleFromSettings(settings, title);
+  const newTextBlock = base.filter((_, i) => i >= 4 && i <= 9); // '#set text(' ... ')'
+  const newPageLine = base.find((l) => l.startsWith('#set page('))!;
+  const out: string[] = [];
+  let i = 0;
+  while (i < preamble.length) {
+    const line = preamble[i];
+    if (line.trim() === '#set text(') {
+      i += 1;
+      while (i < preamble.length && preamble[i].trim() !== ')') i += 1;
+      if (i < preamble.length) i += 1;
+      out.push(...newTextBlock);
+      continue;
+    }
+    if (/^\s*#set text\(/.test(line)) {
+      out.push(...newTextBlock);
+      i += 1;
+      continue;
+    }
+    if (/^\s*#set page\(/.test(line)) {
+      out.push(newPageLine);
+      i += 1;
+      continue;
+    }
+    out.push(line);
+    i += 1;
+  }
+  if (!out.some((l) => l.trim() === '#set text(')) out.push(...newTextBlock);
+  if (!out.some((l) => l.startsWith('#set page('))) out.push(newPageLine);
+  return out;
+}
+
+/** 从 preamble 解析文档默认字体与字号，供画布和选区状态作为兜底值。 */
+export function documentTypographyFromPreamble(
+  preamble: string[],
+  settings: Settings,
+): DocumentTypography {
+  const joined = preamble.join('\n');
+  const fontMatch = /font:\s*\(\s*"([^"]+)"/.exec(joined)
+    ?? /font:\s*"([^"]+)"/.exec(joined);
+  const zhMatch = /size:\s*zh\(([\d.]+)\)/.exec(joined);
+  const ptMatch = /size:\s*([\d.]+)pt/.exec(joined);
+  const font = fontMatch?.[1] ?? settings.defaultFont;
+  const zhArg = zhMatch ? Number(zhMatch[1]) : null;
+  const pt = zhArg != null
+    ? (ZIHAO_OPTIONS.find((o) => o.arg === zhArg)?.pt ?? 10.5)
+    : (ptMatch ? Number(ptMatch[1]) : (ZIHAO_OPTIONS.find((o) => o.arg === settings.defaultFontSizeArg)?.pt ?? 10.5));
+  const sizeValue = zhArg != null
+    ? `zh:${zhArg}`
+    : (ptMatch ? `pt:${pt}` : `zh:${settings.defaultFontSizeArg}`);
+  return { font, sizeValue, sizePt: pt, zhArg };
+}
+
 export function serializeInline(node: DocNode): string {
   if (node.type === 'text') {
     let out = escapeTypstText(node.text ?? '');

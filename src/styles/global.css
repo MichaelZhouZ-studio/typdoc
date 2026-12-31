@@ -800,8 +800,8 @@ textarea:focus {
 .paper .ProseMirror {
   outline: none;
   min-height: 700px;
-  font-family: 'DengXian', 'SimSun', 'Noto Serif CJK SC', serif;
-  font-size: 10.5pt;
+  font-family: var(--doc-font, 'DengXian', 'SimSun', 'Noto Serif CJK SC', serif);
+  font-size: var(--doc-size, 10.5pt);
   line-height: 1.75;
   text-align: justify;
   color: #1f1f1f;

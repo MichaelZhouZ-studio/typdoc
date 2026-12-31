@@ -15,7 +15,9 @@ type Category = 'general' | 'display' | 'save' | 'language' | 'advanced' | 'abou
 interface SettingsPageProps {
   settings: Settings;
   fonts: string[];
+  hasActiveDocument: boolean;
   onChange: (patch: Partial<Settings>) => void;
+  onApplyToCurrent: (draft: Settings) => void;
   onClearRecent: () => void;
   onShowShortcuts: () => void;
   onShowNotice: () => void;
@@ -65,7 +67,9 @@ function Toggle({ label, checked, onToggle }: { label: string; checked: boolean;
 export function SettingsPage({
   settings,
   fonts,
+  hasActiveDocument,
   onChange,
+  onApplyToCurrent,
   onClearRecent,
   onShowShortcuts,
   onShowNotice,
@@ -137,6 +141,9 @@ export function SettingsPage({
 
               <section className="options-group">
                 <h2 className="options-group-title">新建文档默认配置</h2>
+                <p className="field-hint" style={{ marginBottom: 10 }}>
+                  此处配置作用于新建文档；已打开的文档可点击底部「应用到当前文档」同步字体、字号与页面设置。
+                </p>
                 <Field label={zhCN.settings.defaultFont} hint={zhCN.settings.defaultFontHint}>
                   <select
                     aria-label={zhCN.settings.defaultFont}
@@ -329,6 +336,16 @@ export function SettingsPage({
           恢复默认
         </button>
         <span className="footer-spacer" />
+        {hasActiveDocument && (
+          <button
+            type="button"
+            className="btn"
+            title="把当前草稿的默认字体/字号/纸张应用到已打开的文档并刷新预览"
+            onClick={() => onApplyToCurrent(draft)}
+          >
+            应用到当前文档
+          </button>
+        )}
         <button type="button" className="btn" onClick={onClose}>取消</button>
         <button type="button" className="btn" onClick={apply}>应用</button>
         <button type="button" className="btn primary" onClick={ok}>确定</button>

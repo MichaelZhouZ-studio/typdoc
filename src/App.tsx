@@ -29,6 +29,8 @@ function baseName(path: string): string {
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(readInitialSettings);
+  /** 每次「应用到当前文档」自增，通知 EditorPage 重写文档级 preamble 并刷新预览。 */
+  const [settingsVersion, setSettingsVersion] = useState(0);
   const [recent, setRecent] = useState<RecentFile[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   const [shortcuts, setShortcuts] = useState<ShortcutItem[]>([]);
@@ -79,6 +81,15 @@ export default function App() {
       if (patch.recentFilesLimit !== undefined) void refreshRecent();
     },
     [notify, refreshRecent],
+  );
+
+  const applyToCurrentDocument = useCallback(
+    (draft: Settings) => {
+      updateSettings(draft);
+      setSettingsVersion((v) => v + 1);
+      notify('已应用到当前文档，字体/字号/纸张与预览已更新');
+    },
+    [notify, updateSettings],
   );
 
   const handleNewBlank = useCallback(async () => {
@@ -210,7 +221,9 @@ export default function App() {
               <SettingsPage
                 settings={settings}
                 fonts={fonts}
+                hasActiveDocument={activeDoc !== null}
                 onChange={updateSettings}
+                onApplyToCurrent={applyToCurrentDocument}
                 onClearRecent={() => void clearRecent()}
                 onShowShortcuts={() => setDialog('shortcuts')}
                 onShowNotice={() => setDialog('notice')}
@@ -223,6 +236,7 @@ export default function App() {
                 key={activeDoc.path}
                 doc={activeDoc}
                 settings={settings}
+                settingsVersion={settingsVersion}
                 fonts={fonts}
                 onSave={handleSave}
                 onSaveAs={handleSaveAs}

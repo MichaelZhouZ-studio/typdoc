@@ -6,6 +6,8 @@ import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
 import {
+  applySettingsToPreamble,
+  documentTypographyFromPreamble,
   parseTypstToModel,
   preambleFromSettings,
   serializeModelToTypst,
@@ -16,6 +18,7 @@ import type { CommentItem, DocumentFile, Settings, SidecarData, SuggestionItem }
 interface EditorPageProps {
   doc: DocumentFile;
   settings: Settings;
+  settingsVersion: number;
   fonts: string[];
   onSave: (content: string, sidecar: SidecarData | null) => Promise<void>;
   onSaveAs: (format: 'typ' | 'typz', content: string, sidecar: SidecarData | null) => Promise<void>;
@@ -43,6 +46,7 @@ function uid(prefix: string): string {
 export function EditorPage({
   doc,
   settings,
+  settingsVersion,
   fonts,
   onSave,
   onSaveAs,
@@ -54,9 +58,24 @@ export function EditorPage({
   const editorRef = useRef<Editor | null>(null);
 
   const initial = useMemo(() => parseTypstToModel(doc.content), [doc.content]);
-  const [preamble] = useState<string[]>(
-    initial.preamble.length > 0 ? initial.preamble : preambleFromSettings(settings, doc.name.replace(/\.typz?$/i, '')),
+  const docTitle = doc.name.replace(/\.typz?$/i, '');
+  const [preamble, setPreamble] = useState<string[]>(
+    initial.preamble.length > 0 ? initial.preamble : preambleFromSettings(settings, docTitle),
   );
+  const docTypography = useMemo(
+    () => documentTypographyFromPreamble(preamble, settings),
+    [preamble, settings],
+  );
+
+  // 「应用到当前文档」：重写文档级 #set text/#set page，并立即触发预览重编译
+  useEffect(() => {
+    if (settingsVersion === 0) return;
+    setPreamble((prev) => applySettingsToPreamble(prev, settings, docTitle));
+    setDirty(true);
+    setSaveStatus('未保存');
+    setEditorTick((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsVersion]);
   const [comments, setComments] = useState<CommentItem[]>(doc.sidecar?.comments ?? []);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>(doc.sidecar?.suggestions ?? []);
   const [mode, setMode] = useState<EditMode>(doc.sidecar?.editorState?.mode ?? 'edit');
@@ -460,7 +479,14 @@ export function EditorPage({
             </div>
           )}
           <div className="canvas-scroll">
-            <div className="paper" style={{ transform: `scale(${zoom / 100})` }}>
+            <div
+              className="paper"
+              style={{
+                transform: `scale(${zoom / 100})`,
+                ['--doc-font' as string]: `"${docTypography.font}", "SimSun", "Noto Serif CJK SC", sans-serif`,
+                ['--doc-size' as string]: `${docTypography.sizePt}pt`,
+              }}
+            >
               <div ref={hostRef} />
             </div>
           </div>
