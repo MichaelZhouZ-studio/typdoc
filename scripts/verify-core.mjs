@@ -1021,4 +1021,33 @@ for (const token of ['引用类型', '引用内容', '插入为超链接', '见�
   assert.ok(crossDialogSrc.includes(token), `交叉引用对话框缺少：${token}`);
 }
 
-console.log('verify-core: 25/25 PASS (含 v0.1.6 主题双跟随/页眉页脚/页面设置/文本框/目录/图表引用/样式定义)');
+// 26. v0.1.6 阶段 B 收尾与稳定性
+// 26.1 单次编译复用 + 光标页映射
+assert.equal(editorSrc3.includes('bridge\n        .compilePreview(currentSource()'), false, 'EditorPage 不再双编译（compilePreview 调用已移除）');
+assert.ok(editorSrc3.includes('单次编译') && editorSrc3.includes('compilePages(source, doc.assetsDir)'), 'EditorPage 应单次调用 compilePages');
+assert.ok(editorSrc3.includes('caretPageFromOffset') && editorSrc3.includes('光标约在第'), 'EditorPage 应显示光标所在页估算');
+assert.equal(geoMod.caretPageFromOffset(0, 1000, 3), 1);
+assert.equal(geoMod.caretPageFromOffset(999, 1000, 3), 1);
+assert.equal(geoMod.caretPageFromOffset(1000, 1000, 3), 2);
+assert.equal(geoMod.caretPageFromOffset(5000, 1000, 3), 3, '超出总页数应夹到最后一页');
+assert.equal(geoMod.caretPageFromOffset(-5, 1000, 3), 1);
+assert.equal(geoMod.caretPageFromOffset(100, 0, 3), 1, '非法页高应安全回退第 1 页');
+// 26.2 低风险技术债：纸张归一化 / 单实例早到兜底 / state.json 冲突提示
+const libRsV16 = readFileSync(fileURLToPath(new URL('../src-tauri/src/lib.rs', import.meta.url)), 'utf8');
+assert.ok(libRsV16.includes('take_pending_open') && libRsV16.includes('pending_open'), 'Rust 需提供单实例早到兜底命令');
+assert.ok(libRsV16.includes('app.state::<AppState>().pending_open') || libRsV16.includes('state.pending_open.lock()'), '单实例回调应写入 pending_open');
+const filesRsV16 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/files.rs', import.meta.url)), 'utf8');
+assert.ok(filesRsV16.includes('typz_main_newer_than_state') && filesRsV16.includes('mainTypNewer'), 'Rust 打开 .typz 时应检测 main.typ 与 state.json 冲突');
+const settingsRsV16 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/settings.rs', import.meta.url)), 'utf8');
+assert.ok(settingsRsV16.includes('normalize_settings_paper'), 'Rust 读取设置时应归一化纸张名');
+const appSrcV16 = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
+assert.ok(appSrcV16.includes('takePendingOpen') && appSrcV16.includes('iso-b5'), '前端应轮询早到打开请求并归一化旧纸张名');
+assert.ok(editorSrc3.includes('mainTypNewer'), 'EditorPage 应对 main.typ 冲突给出提示');
+const typesSrcV16 = readFileSync(fileURLToPath(new URL('../src/services/types.ts', import.meta.url)), 'utf8');
+assert.ok(typesSrcV16.includes('takePendingOpen'), 'TypDocBridge 需声明 takePendingOpen');
+const tauriSrcV16 = readFileSync(fileURLToPath(new URL('../src/services/tauriAdapter.ts', import.meta.url)), 'utf8');
+assert.ok(tauriSrcV16.includes("invoke<string | null>('take_pending_open')"), 'tauriAdapter 需绑定 take_pending_open');
+const mockSrcV16 = readFileSync(fileURLToPath(new URL('../src/services/mockAdapter.ts', import.meta.url)), 'utf8');
+assert.ok(mockSrcV16.includes('takePendingOpen'), 'mockAdapter 需实现 takePendingOpen');
+
+console.log('verify-core: 26/26 PASS (含 v0.1.6 主题双跟随/页眉页脚/页面设置/文本框/目录/图表引用/样式定义/阶段B收尾/技术债)');

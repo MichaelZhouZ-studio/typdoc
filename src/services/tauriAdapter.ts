@@ -53,6 +53,7 @@ export function createTauriAdapter(): TypDocBridge {
     dismissAllDrafts: () => invoke<void>('dismiss_all_drafts'),
     deleteAllDrafts: () => invoke<number>('delete_all_drafts'),
     takeStartupFile: () => invoke<string | null>('take_startup_file'),
+    takePendingOpen: () => invoke<string | null>('take_pending_open'),
     confirmClose: () => invoke<void>('confirm_close'),
     createSnapshot: (docKey, source, sidecar = null, assetsDir = null) =>
       invoke<SnapshotInfo | null>('create_snapshot', { docKey, source, sidecar, assetsDir }),

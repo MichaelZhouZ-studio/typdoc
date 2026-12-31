@@ -266,6 +266,10 @@ export function createMockAdapter(): TypDocBridge {
       return 0;
     },
 
+    async takePendingOpen(): Promise<string | null> {
+      return null;
+    },
+
     async takeStartupFile() {
       return null;
     },

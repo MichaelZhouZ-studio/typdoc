@@ -33,6 +33,19 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let payload: Option<String> =
                 startup_file_from_args(args).map(|p| p.to_string_lossy().into_owned());
+            // 早到兜底：先写入 pending_open，前端注册监听后主动取走（事件竞态不丢文件）
+            if let Some(path) = &payload {
+                let state = app.state::<AppState>();
+                let mut guard = match state.pending_open.lock() {
+                    Ok(g) => g,
+                    Err(_) => {
+                        let _ = app.emit("typdoc-open-file-request", payload.clone());
+                        return;
+                    }
+                };
+                *guard = Some(path.clone());
+                drop(guard);
+            }
             let _ = app.emit("typdoc-open-file-request", payload);
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -100,6 +113,7 @@ pub fn run() {
             commands::typst_engine::typst_compile_smoke,
             confirm_close,
             take_startup_file,
+            take_pending_open,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TypDoc");
@@ -113,6 +127,15 @@ fn confirm_close(app: tauri::AppHandle) -> Result<(), String> {
         window.close().map_err(|e| format!("关闭窗口失败: {e}"))?;
     }
     Ok(())
+}
+
+/// 前端启动时调用：一次性取走单实例转发早到的打开请求（v0.1.6 竞态兜底）。
+#[tauri::command]
+fn take_pending_open(state: tauri::State<'_, AppState>) -> Option<String> {
+    match state.pending_open.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(_) => None,
+    }
 }
 
 /// 前端启动时调用：一次性取走双击文件关联传入的 .typz/.typ 路径。

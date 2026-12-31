@@ -11,6 +11,9 @@ pub struct AppState {
     pub allow_close: AtomicBool,
     /// 双击 .typz/.typ 启动时传入的文件路径（启动参数），由前端一次性取走并直达编辑页。
     pub startup_file: Mutex<Option<String>>,
+    /// 单实例转发早到兜底（v0.1.6）：已有实例收到第二实例的打开请求时先写入这里，
+    /// 前端在注册监听后调用 take_pending_open 取走，避免事件早于监听注册而丢失。
+    pub pending_open: Mutex<Option<String>>,
 }
 
 impl AppState {

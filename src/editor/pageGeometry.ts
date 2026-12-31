@@ -131,3 +131,15 @@ export function clampRenderOpacity(value: number): number {
   if (!Number.isFinite(value)) return 45;
   return Math.max(10, Math.min(90, Math.round(value)));
 }
+
+/**
+ * 阶段 B 原型：光标/选区 Y 偏移（内容区 px）→ 第几页（1 起）。
+ * 降级方案：按真实页面帧高度做线性估算，不解析 Typst 断行与排版位置；
+ * 完整 span/行盒映射（字级坐标）留待 v0.2.x 引入 Typst 布局查询后再做。
+ */
+export function caretPageFromOffset(offsetYPx: number, pageHeightPx: number, pageCount: number): number {
+  if (!Number.isFinite(offsetYPx) || !Number.isFinite(pageHeightPx) || pageHeightPx <= 0) return 1;
+  const total = Math.max(1, Math.floor(pageCount || 1));
+  if (offsetYPx <= 0) return 1;
+  return Math.max(1, Math.min(total, Math.floor(offsetYPx / pageHeightPx) + 1));
+}

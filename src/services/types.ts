@@ -72,6 +72,8 @@ export interface SidecarData {
   };
   /** 双路径恢复：TypDoc 自己保存的 .typz 附带完整 TipTap JSON 快照，重开时精确恢复正文；不写入 main.typ。 */
   model?: unknown;
+  /** Rust 打开 .typz 时检测到 main.typ 的 ZIP 时间晚于 state.json（外部手工改过正文）时标记。 */
+  mainTypNewer?: boolean;
 }
 
 export interface DocumentFile {
@@ -198,6 +200,8 @@ export interface TypDocBridge {
   dismissAllDrafts(): Promise<void>;
   deleteAllDrafts(): Promise<number>;
   takeStartupFile(): Promise<string | null>;
+  /** 单实例转发早到兜底（v0.1.6）：取走监听注册前到达的打开请求。 */
+  takePendingOpen(): Promise<string | null>;
   /** 清空关闭确认标记并允许窗口真正退出。 */
   confirmClose(): Promise<void>;
   createSnapshot(

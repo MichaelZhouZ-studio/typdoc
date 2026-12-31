@@ -121,6 +121,13 @@ export default function App() {
         if (safeFont !== loadedSettings.defaultFont) {
           void bridge.saveSettings(nextSettings).catch(() => {});
         }
+        // 旧配置纸张名归一化（iso-b5 → b5、us-letter → letter；与 Rust normalize_settings_paper 对齐）
+        const paperKey = String((nextSettings as unknown as { paper?: string }).paper ?? '').toLowerCase();
+        const normalizedPaper = paperKey === 'iso-b5' || paperKey === 'b5' ? 'b5' : paperKey === 'us-letter' || paperKey === 'letter' ? 'letter' : 'a4';
+        if (normalizedPaper !== nextSettings.paper) {
+          nextSettings.paper = normalizedPaper as Settings['paper'];
+          void bridge.saveSettings(nextSettings).catch(() => {});
+        }
         // 同步主题缓存到渲染前脚本，保证桌面态重启不闪浅色
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings));
         setSettings(nextSettings);
@@ -173,6 +180,11 @@ export default function App() {
   // 单实例（v0.1.5）：应用已运行时再次双击 .typz/.typ，Rust 侧把路径转发到这里直接打开
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    // v0.1.6：事件可能早于监听注册到达，主动取走 Rust 侧暂存的 pending_open
+    void bridge.takePendingOpen().then((pending) => {
+      if (!pending) return;
+      void bridge.openDocument(pending).then((doc) => enterDocRef.current(doc)).catch((error) => notify(`无法打开文件：${String(error)}`));
+    }).catch(() => {});
     void listen<string | null>('typdoc-open-file-request', (event) => {
       const path = event.payload;
       if (!path) return;

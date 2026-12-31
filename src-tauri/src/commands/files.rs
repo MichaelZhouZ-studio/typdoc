@@ -171,6 +171,27 @@ fn ensure_saveable(source: &str, assets_dir: Option<PathBuf>) -> Result<(), Stri
     })
 }
 
+/// v0.1.6：.typz 内 main.typ 的 ZIP 条目时间晚于 state.json 时，说明正文被外部手工改过，
+/// 与 state.json 里的模型快照可能冲突（前端据此提示用户，优先仍用模型恢复正文）。
+fn typz_main_newer_than_state(archive_path: &Path) -> bool {
+    let Ok(file) = File::open(archive_path) else {
+        return false;
+    };
+    let Ok(mut archive) = ZipArchive::new(file) else {
+        return false;
+    };
+    let stamp = |a: &mut ZipArchive<File>, name: &str| -> Option<(u16, u8, u8, u8, u8, u8)> {
+        a.by_name(name).ok().and_then(|f| {
+            f.last_modified()
+                .map(|d| (d.year(), d.month(), d.day(), d.hour(), d.minute(), d.second()))
+        })
+    };
+    match (stamp(&mut archive, "main.typ"), stamp(&mut archive, "state.json")) {
+        (Some(m), Some(s)) => m > s,
+        _ => false,
+    }
+}
+
 fn open_document_at(
     app: &AppHandle,
     state: &State<'_, AppState>,
@@ -197,7 +218,7 @@ fn open_document_at(
         }
         fs::read_to_string(&main).map_err(|e| format!("读取 main.typ 失败: {e}"))?
     };
-    let sidecar = if format == "typz" {
+    let mut sidecar = if format == "typz" {
         let sidecar_path = work_dir_for(&path, &settings).join("state.json");
         if sidecar_path.exists() {
             fs::read_to_string(&sidecar_path)
@@ -209,6 +230,14 @@ fn open_document_at(
     } else {
         None
     };
+    // v0.1.6：main.typ 与 state.json 冲突提示（仅在两者都存在且 main.typ 更新时间更晚时标记）
+    if format == "typz" {
+        if let Some(obj) = sidecar.as_mut().and_then(|v| v.as_object_mut()) {
+            if typz_main_newer_than_state(&path) {
+                obj.insert("mainTypNewer".into(), serde_json::Value::Bool(true));
+            }
+        }
+    }
     let assets_dir = if format == "typz" {
         Some(work_dir_for(&path, &settings).to_string_lossy().into_owned())
     } else {

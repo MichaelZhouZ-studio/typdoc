@@ -41,14 +41,33 @@ pub(crate) fn read_settings(app: &AppHandle) -> Result<Settings, String> {
         })?;
     // 校验持久化的默认字体：旧配置可能保存了本机不存在的字体，回退到 DengXian 并写回。
     let installed = crate::commands::typst_engine::installed_font_families();
+    let mut changed = false;
     if !installed.is_empty() {
         let normalized = sanitize_default_font(&settings.default_font, &installed);
         if normalized != settings.default_font {
             settings.default_font = normalized;
-            write_settings_file(&path, &settings)?;
+            changed = true;
         }
     }
+    // v0.1.6：旧配置/旧文档可能把纸张存成 Typst 名（iso-b5 / us-letter / a5 等），统一归一化为设置面板取值。
+    let normalized_paper = normalize_settings_paper(&settings.paper);
+    if normalized_paper != settings.paper {
+        settings.paper = normalized_paper;
+        changed = true;
+    }
+    if changed {
+        write_settings_file(&path, &settings)?;
+    }
     Ok(settings)
+}
+
+/// 纸张名归一化：iso-b5/b5 → b5，us-letter/letter → letter，其余（含 a5/自定义）回退 a4。
+pub(crate) fn normalize_settings_paper(paper: &str) -> String {
+    match paper.trim().to_lowercase().as_str() {
+        "b5" | "iso-b5" => "b5".into(),
+        "letter" | "us-letter" => "letter".into(),
+        _ => "a4".into(),
+    }
 }
 
 fn write_settings_file(path: &Path, settings: &Settings) -> Result<(), String> {
@@ -201,4 +220,20 @@ pub fn get_shortcuts() -> Vec<ShortcutItem> {
             action: (*action).into(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_settings_paper;
+
+    #[test]
+    fn normalize_settings_paper_maps_legacy_typst_names() {
+        assert_eq!(normalize_settings_paper("iso-b5"), "b5");
+        assert_eq!(normalize_settings_paper("B5"), "b5");
+        assert_eq!(normalize_settings_paper("us-letter"), "letter");
+        assert_eq!(normalize_settings_paper("letter"), "letter");
+        assert_eq!(normalize_settings_paper("a4"), "a4");
+        assert_eq!(normalize_settings_paper("a5"), "a4");
+        assert_eq!(normalize_settings_paper(""), "a4");
+    }
 }

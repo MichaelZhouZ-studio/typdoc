@@ -20,7 +20,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Ribbon } from './src/components/Ribbon.tsx';
 import { NavigationPanel, SidePanel } from './src/components/EditorSidePanels.tsx';
 import { PageRenderLayer } from './src/components/PageRenderLayer.tsx';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer };
+import { ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog } from './src/components/WordFeatureDialogs.tsx';
+import { CrossReferenceDialog } from './src/components/InsertDialogs.tsx';
+import { defaultHeaderFooter, defaultPageSetup } from './src/editor/typstModel.ts';
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup };
 `;
 
 const out = buildSync({
@@ -35,7 +38,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -192,4 +195,48 @@ const diagHtml = renderSide({ tab: 'preview', compileOk: false, errors: ['第 1 
 ok(diagHtml.includes('失败（1 个错误）') && diagHtml.includes('错误（预览保留上次成功结果）'), '编译失败需明确显示错误并保留上次预览');
 ok(diagHtml.includes('警告（不影响预览生成）'), '警告需与错误分开列出');
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/禁用态 + 侧栏审阅/批注/诊断 + 阶段 B 真实渲染层/缩略图组件级渲染)`);
+
+// ---- v0.1.6：截图 UI 复刻组件级检查 ----
+const insertV16 = renderRibbon({ tab: 'insert' });
+for (const label of ['页眉和页脚', '文本框', '目录']) {
+  ok(insertV16.includes(`aria-label="${label}"`), `插入选项卡缺 v0.1.6 下拉按钮：${label}`);
+}
+ok(insertV16.includes('页眉和页脚') && insertV16.includes('<span>页眉和页脚</span>'), '插入选项卡应有页眉和页脚分组');
+ok(insertV16.includes('<span>文本</span>'), '插入选项卡应有文本（文本框）分组');
+const homeV16 = renderRibbon({ tab: 'home' });
+for (const cls of ['style-body', 'style-no-spacing', 'style-h1', 'style-h2', 'style-title', 'style-subtitle']) {
+  ok(homeV16.includes(`w-style-card ${cls}`), `样式库主行缺卡片类：${cls}`);
+}
+ok(homeV16.includes('aria-label="展开样式库"') && homeV16.includes('w-ribbon-group-footer'), '样式库应有展开按钮与启动器');
+ok(homeV16.includes('aria-label="打开样式窗格"'), '样式组启动器应可打开应用样式窗格');
+const layoutV16 = renderRibbon({ tab: 'layout' });
+ok(layoutV16.includes('页面设置…') && layoutV16.includes('w-pagesetup-btn'), '布局页签应有页面设置对话框入口');
+ok(layoutV16.includes('<span>快捷纸张 / 方向</span>'), '布局页签快捷纸张分组已改名');
+const refsV16 = renderRibbon({ tab: 'references' });
+for (const label of ['自动目录1', '自动目录2', '自定义目录', '删除目录', '目录库']) ok(refsV16.includes(`aria-label="${label}"`), `引用页签缺目录按钮：${label}`);
+const psHtml = renderToStaticMarkup(React.createElement(PageSetupDialog, { initial: defaultPageSetup(), onApply: noop, onSetDefault: noop, onClose: noop }));
+for (const t of ['页边距', '纸张', '布局', '文档网格']) ok(psHtml.includes(`>${t}</button>`), `页面设置缺页签：${t}`);
+for (const f of ['上边距', '下边距', '左边距', '右边距', '装订线', '装订线位置', '纸张方向', '多页', '应用于', '页面预览']) {
+  ok(psHtml.includes(`aria-label="${f}"`), `页面设置缺控件：${f}`);
+}
+ok(psHtml.includes('取消') && psHtml.includes('确定') && psHtml.includes('设为默认值'), '页面设置底部按钮齐全');
+const hfHtml = renderToStaticMarkup(React.createElement(HeaderFooterDialog, { initial: defaultHeaderFooter(), onSave: noop, onRemove: noop, onClose: noop }));
+for (const f of ['页眉页脚预设', '首页不同', '奇偶页不同', '页眉距边界', '页脚距边界']) ok(hfHtml.includes(f), `页眉页脚对话框缺：${f}`);
+const tfHtml = renderToStaticMarkup(React.createElement(TextBoxDialog, { initial: { text: '盒', vertical: false }, title: '编辑文本框', onSave: noop, onClose: noop }));
+ok(tfHtml.includes('文本框内容') && tfHtml.includes('竖排文本'), '文本框对话框缺字段');
+const tocHtml = renderToStaticMarkup(React.createElement(TocDialog, { initial: { title: '目录', depth: 3, indent: 'auto' }, onSave: noop, onClose: noop }));
+ok(tocHtml.includes('目录标题') && tocHtml.includes('显示级别') && tocHtml.includes('缩进'), '目录对话框缺字段');
+const styleHtml = renderToStaticMarkup(React.createElement(CreateStyleDialog, { onSave: noop, onClose: noop }));
+ok(styleHtml.includes('样式名称') && styleHtml.includes('加粗') && styleHtml.includes('字号(pt)'), '创建样式对话框缺字段');
+const applyHtml = renderToStaticMarkup(React.createElement(ApplyStylesDialog, { styles: [], current: '正文', onApply: noop, onClose: noop }));
+for (const label of ['正文', '标题 1', '明显强调', '引用', '不明显参考', '列表段落']) ok(applyHtml.includes(`>${label}`), `应用样式列表缺：${label}`);
+const xrefHtml = renderToStaticMarkup(React.createElement(CrossReferenceDialog, {
+  headings: [{ level: 1, text: '第一章' }],
+  figures: [{ target: 'fig-1', label: '图 1 · 示意图' }],
+  onInsert: noop, onClose: noop,
+}));
+for (const t of ['交叉引用', '引用类型', '引用内容', '包括「见上方/见下方」', '编号分隔符', '插入为超链接', '引用哪一个编号项', '第一章']) {
+  ok(xrefHtml.includes(t), `交叉引用对话框缺：${t}`);
+}
+
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + 阶段 B 真实渲染层)`);

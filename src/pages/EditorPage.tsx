@@ -57,7 +57,7 @@ import type {
 } from '../editor/typstModel';
 import { applyStyleToEditor, findStyle, makeCustomStyleId, parseCustomStyles, serializeCustomStyles } from '../editor/styles';
 import type { StyleDef } from '../editor/styles';
-import { parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
+import { caretPageFromOffset, parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
 import type { RenderStageMode } from '../editor/pageGeometry';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
@@ -239,6 +239,7 @@ export function EditorPage({
   const [compileWarnings, setCompileWarnings] = useState<string[]>([]);
   const [compileOk, setCompileOk] = useState(true);
   const [pageCount, setPageCount] = useState(1);
+  const [caretPage, setCaretPage] = useState(1);
   const [wordCount, setWordCount] = useState(0);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
   const [editorTick, setEditorTick] = useState(0);
@@ -393,6 +394,16 @@ export function EditorPage({
     [doc.assetsDir, mode, onNotify],
   );
 
+  // v0.1.6：.typz 的 state.json 模型快照与手工修改的 main.typ 冲突提示（只提示一次）
+  const conflictNotifiedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (conflictNotifiedRef.current === doc.path) return;
+    if ((doc.sidecar as SidecarData | null)?.mainTypNewer) {
+      conflictNotifiedRef.current = doc.path;
+      onNotify('检测到 main.typ 比 state.json 更新（可能被外部手工编辑）：已按 .typz 模型快照恢复正文，preamble 取 main.typ，请核对后另存。');
+    }
+  }, [doc.path, doc.sidecar, onNotify]);
+
   // 记录曾在文档中出现过修订标记的 id：用于区分「刚恢复尚未挂标记」与「已被接受/拒绝/撤销」的未决项
   const seenRevisionRef = useRef<Set<string>>(new Set());
 
@@ -546,22 +557,31 @@ export function EditorPage({
     setWordCount(text.replace(/\s/g, '').length);
   }, [editorTick]);
 
-  // 防抖真实 Typst 编译预览（失败保留上次成功预览）
+  // 防抖真实 Typst 编译（v0.1.6 单次编译：compilePages 一次调用同时给出逐页 SVG、页面几何、诊断与页数，
+  // 不再额外调用 compilePreview 做第二次全量编译；失败时保留上次成功渲染、几何与预览）
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      const source = currentSource();
       void bridge
-        .compilePreview(currentSource(), doc.assetsDir)
+        .compilePages(source, doc.assetsDir)
         .then((res) => {
-          const errs = res.errors ?? (res.ok ? [] : res.diagnostics);
-          const warns = res.warnings ?? (res.ok ? res.diagnostics : []);
+          const errs = res.errors ?? [];
+          const warns = res.warnings ?? [];
           const success = res.ok && errs.length === 0;
           setCompileOk(success);
           setCompileErrors(errs);
           setCompileWarnings(warns);
-          // 只有成功（无 error）时才更新预览；失败必须保留上次成功预览。
-          if (success && res.svg) {
-            setPreviewSvg(res.svg);
+          setRenderElapsedMs(res.elapsedMs);
+          if (success) {
             setPageCount(res.pageCount || 1);
+            setRenderTruncated(Boolean(res.truncated));
+            if (res.pages.length > 0) {
+              setRenderPages(res.pages);
+              // 复用同一份编译结果的第 1 页 SVG 作为「编译结果」面板预览
+              setPreviewSvg(res.pages[0].svg);
+            } else {
+              setPreviewSvg(null);
+            }
           }
         })
         .catch((e) => {
@@ -569,22 +589,36 @@ export function EditorPage({
           setCompileErrors([String(e)]);
           setCompileWarnings([]);
         });
-      // 阶段 B：逐页真实渲染（失败保留上次成功的 pages 与画布几何，不覆盖）
-      void bridge
-        .compilePages(currentSource(), doc.assetsDir)
-        .then((res) => {
-          if (res.ok && res.pages.length > 0) {
-            setRenderPages(res.pages);
-            setRenderElapsedMs(res.elapsedMs);
-            setRenderTruncated(res.truncated);
-          }
-        })
-        .catch(() => {
-          // mock 或不支持 compile_pages 时静默回退 CSS 画布
-        });
     }, 450);
     return () => window.clearTimeout(timer);
   }, [editorTick, preamble, doc.assetsDir, currentSource]);
+
+  // 阶段 B 原型：光标位置 → 真实页面几何的粗粒度映射（按页面帧高度估算当前第几页）
+  useEffect(() => {
+    const editor = editorRef.current;
+    const scroller = canvasScrollRef.current;
+    if (!editor || !scroller) {
+      setCaretPage(1);
+      return;
+    }
+    try {
+      const { from } = editor.state.selection;
+      const coords = editor.view.coordsAtPos(from);
+      const paper = scroller.querySelector('.paper') as HTMLElement | null;
+      if (!paper || !coords) {
+        setCaretPage(1);
+        return;
+      }
+      const paperRect = paper.getBoundingClientRect();
+      const zoomFactor = zoom / 100;
+      const offsetInsidePx = (coords.top - paperRect.top) / Math.max(0.1, zoomFactor) - paperGeometry.marginYPx;
+      const pageH = paperGeometry.heightPx * Math.max(0.1, zoomFactor);
+      const page = caretPageFromOffset(offsetInsidePx, pageH || paperGeometry.heightPx, pageCount);
+      setCaretPage(page);
+    } catch {
+      setCaretPage(1);
+    }
+  }, [selection, editorTick, pageCount, paperGeometry.heightPx, paperGeometry.marginYPx, zoom]);
 
   const doSave = useCallback(async () => {
     const source = buildSavableSource();
@@ -1416,6 +1450,7 @@ export function EditorPage({
                 阶段 B 原型 · 真实 Typst 渲染校准：{renderMode === 'underlay' ? '底图叠影' : '分页视图'} · {renderPages.length} 页
                 {renderTruncated ? `（共 ${pageCount} 页，仅渲染前 ${renderPages.length} 页）` : ''} · {renderElapsedMs}ms
                 {paperGeometry.calibrated ? ' · 画布几何已按真实页面校准' : ''}
+                {' · '}光标约在第 {caretPage} 页
               </span>
               <button type="button" className="track-bar-btn" onClick={() => setRenderMode('off')}>关闭底图</button>
             </div>
@@ -1450,7 +1485,7 @@ export function EditorPage({
           {settings.showStatusBar && (
             <div className="editor-statusbar w-statusbar">
               <div className="w-status-left">
-                <span title={`第 1 页，共 ${pageCount} 页`}>{wordCount} 个字</span>
+                <span title={`光标约在第 ${caretPage} 页，共 ${pageCount} 页（按真实页面几何估算）`}>{wordCount} 个字 · 第 {caretPage}/{pageCount} 页</span>
                 <span className="w-status-check" title="拼写与语法检查">
                   <WordIcon name="check" size={13} />
                 </span>
