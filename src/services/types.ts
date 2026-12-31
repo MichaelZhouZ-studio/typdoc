@@ -142,6 +142,19 @@ export interface PageRender {
   heightPt: number;
 }
 
+/** v0.1.8 测量驱动布局：单行文字基线（pt，自页面顶部）+ 字号（pt）。 */
+export interface BaselineMetric {
+  baselinePt: number;
+  sizePt: number;
+}
+
+/** v0.1.8 测量驱动布局：第 1 页版面度量（由 compile_pages 同一次编译产出）。 */
+export interface PageMetrics {
+  widthPt: number;
+  heightPt: number;
+  baselines: BaselineMetric[];
+}
+
 /** 阶段 B：真实 Typst 逐页渲染结果（compile_pages）。 */
 export interface CompilePagesResult {
   ok: boolean;
@@ -152,6 +165,8 @@ export interface CompilePagesResult {
   elapsedMs: number;
   /** 页数超过渲染上限时为 true（只渲染前 N 页）。 */
   truncated: boolean;
+  /** v0.1.8：第 1 页真实版面度量（失败或无内容时为 null/缺省）；仅用于 CSS 变量校准。 */
+  metrics?: PageMetrics | null;
 }
 
 export interface ImageAsset {

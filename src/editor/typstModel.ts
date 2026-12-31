@@ -181,6 +181,17 @@ const MARK_ORDER: Record<string, number> = {
   bold: 6, italic: 7, link: 8, textStyle: 9,
 };
 
+/** 规整 textStyle.fontSize 字符串为合法 Typst length（`14pt` / `zh(4.5)`）；非法值返回 null。 */
+function normalizeTextStyleFontSize(raw: string): string | null {
+  const value = raw.trim();
+  const zh = /^zh\s*:?\s*\(?\s*([\d.]+)\s*\)?$/.exec(value);
+  if (zh) return `zh(${zh[1]})`;
+  const pt = /^([\d.]+)\s*pt$/.exec(value);
+  if (pt) return `${pt[1]}pt`;
+  if (/^[\d.]+$/.test(value)) return `${value}pt`;
+  return null;
+}
+
 export function serializeInline(node: DocNode): string {
   if (node.type === 'text') {
     // 未决插入修订不写入正式 .typ；未决删除的文本仍按原文保留，接受删除后才移除。
@@ -229,21 +240,23 @@ export function serializeInline(node: DocNode): string {
           }
           break;
         case 'textStyle': {
-          // @tiptap/extension-text-style 与 @tiptap/extension-color 的统一属性载体
+          // @tiptap/extension-text-style 与 @tiptap/extension-color 的统一属性载体。
+          // 规范化输出与 parseInline 解析出的单属性 mark 链一致（外→内：font → size → color），
+          // 保证第二次序列化不会因组合/拆分差异漂移（v0.1.8 幂等性矩阵修复）。
           const color = typeof attrs.color === 'string' ? attrs.color : null;
           const font = typeof attrs.fontFamily === 'string' ? attrs.fontFamily : null;
-          const fontSize = typeof attrs.fontSize === 'string' ? attrs.fontSize : null;
+          const fontSize = typeof attrs.fontSize === 'string' ? attrs.fontSize.trim() : null;
           const zhArg = typeof attrs.zhArg === 'number' ? attrs.zhArg : null;
-          let prefix = '#text(';
-          const pieces: string[] = [];
-          if (font) pieces.push(`font: "${escapeTypstString(font)}"`);
-          if (zhArg != null) pieces.push(`size: zh(${zhArg})`);
-          else if (fontSize) pieces.push(`size: ${escapeTypstString(fontSize)}`);
-          if (color) pieces.push(`fill: rgb("${escapeTypstString(color)}")`);
-          if (pieces.length > 0) {
-            prefix += pieces.join(', ') + ')';
-            out = `${prefix}[${out}]`;
+          let inner = out;
+          if (color) inner = `#text(fill: rgb("${escapeTypstString(color)}"))[${inner}]`;
+          if (zhArg != null) {
+            inner = `#text(size: zh(${zhArg}))[${inner}]`;
+          } else if (fontSize) {
+            const norm = normalizeTextStyleFontSize(fontSize);
+            if (norm) inner = `#text(size: ${norm})[${inner}]`;
           }
+          if (font) inner = `#text(font: "${escapeTypstString(font)}")[${inner}]`;
+          out = inner;
           break;
         }
         case 'link':
@@ -258,7 +271,7 @@ export function serializeInline(node: DocNode): string {
     }
     return out;
   }
-  if (node.type === 'hardBreak') return ' \\ \n';
+  if (node.type === 'hardBreak') return '\\\n';
   if (node.type === 'typstMath') {
     const formula = String(node.attrs?.formula ?? '').replace(/\$/g, '').replace(/\r?\n/g, ' ').trim();
     return formula ? `$${formula}$` : '';
@@ -286,6 +299,35 @@ export function serializeInline(node: DocNode): string {
   return (node.content ?? []).map(serializeInline).join('');
 }
 
+/**
+ * 嵌套列表序列化（v0.1.8）：按层级缩进 2 空格，保留有序/无序混排层级。
+ * 列表项内可含多个段落与嵌套列表；其它块级子节点按缩进降级输出。
+ */
+function serializeListItems(node: DocNode, depth: number): string {
+  const ordered = node.type === 'orderedList';
+  const indent = '  '.repeat(Math.max(0, depth));
+  const marker = ordered ? '+' : '-';
+  const lines: string[] = [];
+  for (const li of node.content ?? []) {
+    const parts: string[] = [];
+    for (const child of li.content ?? []) {
+      if (child.type === 'bulletList' || child.type === 'orderedList') {
+        const nested = serializeListItems(child, depth + 1);
+        if (nested) parts.push(nested);
+      } else if (child.type === 'paragraph') {
+        parts.push(`${indent}${marker} ${serializeInline({ type: 'paragraph', content: child.content })}`);
+      } else {
+        const block = serializeBlock(child);
+        if (block) {
+          parts.push(block.split('\n').map((l) => `${indent}  ${l}`).join('\n'));
+        }
+      }
+    }
+    if (parts.length > 0) lines.push(parts.join('\n'));
+  }
+  return lines.join('\n');
+}
+
 function serializeBlock(node: DocNode, headingLabel?: string, figureLabel?: string): string {
   switch (node.type) {
     case 'paragraph':
@@ -298,21 +340,8 @@ function serializeBlock(node: DocNode, headingLabel?: string, figureLabel?: stri
     case 'blockquote':
       return `#quote[${(node.content ?? []).map((n) => serializeBlock(n)).join('\n\n')}]`;
     case 'bulletList':
-      return (node.content ?? [])
-        .map((li) =>
-          (li.content ?? [])
-            .map((p) => `- ${serializeInline({ type: 'paragraph', content: p.content })}`)
-            .join('\n'),
-        )
-        .join('\n');
     case 'orderedList':
-      return (node.content ?? [])
-        .map((li) =>
-          (li.content ?? [])
-            .map((p) => `+ ${serializeInline({ type: 'paragraph', content: p.content })}`)
-            .join('\n'),
-        )
-        .join('\n');
+      return serializeListItems(node, 0);
     case 'codeBlock':
       return '```\n' + (node.content ?? []).map((c) => c.text ?? '').join('') + '\n```';
     case 'image': {
@@ -596,6 +625,13 @@ function parseInline(raw: string, inherited: InlineMark[] = []): DocNode[] {
 
   while (i < raw.length) {
     const ch = raw[i];
+    // Typst 硬换行：行尾反斜杠紧跟换行；还原为 hardBreak 节点（单一真源，便于再次序列化一致）
+    if (ch === '\\' && raw[i + 1] === '\n') {
+      flush();
+      nodes.push({ type: 'hardBreak' });
+      i += 2;
+      continue;
+    }
     if (ch === '\\' && i + 1 < raw.length) {
       buffer += raw[i + 1];
       i += 2;
@@ -961,6 +997,38 @@ function parseTypstTable(lines: string[], start: number): { node: DocNode; next:
   return { node: { type: 'table', content: rows }, next: start + consumedLines };
 }
 
+/**
+ * 解析从 start 行起的嵌套列表（v0.1.8）：按缩进层级递归还原 listItem 内的子列表。
+ * 同一缩进下标记变化（`-` ↔ `+`）视为另一个列表块，由主循环继续解析。
+ */
+function parseListBlock(lines: string[], start: number): { node: DocNode; next: number } | null {
+  const first = /^(\s*)([-+])\s+(.*)$/.exec(lines[start]);
+  if (!first) return null;
+  const baseIndent = first[1].length;
+  const marker = first[2];
+  const type = marker === '-' ? 'bulletList' : 'orderedList';
+  const items: DocNode[] = [];
+  let i = start;
+  while (i < lines.length) {
+    const m = /^(\s*)([-+])\s+(.*)$/.exec(lines[i]);
+    if (!m || m[1].length !== baseIndent || m[2] !== marker) break;
+    const itemContent: DocNode[] = [
+      { type: 'paragraph', content: parseInline(m[3]) },
+    ];
+    i += 1;
+    while (i < lines.length) {
+      const nm = /^(\s*)([-+])\s+/.exec(lines[i]);
+      if (!nm || nm[1].length <= baseIndent) break;
+      const nested = parseListBlock(lines, i);
+      if (!nested) break;
+      itemContent.push(nested.node);
+      i = nested.next;
+    }
+    items.push({ type: 'listItem', content: itemContent });
+  }
+  return { node: { type, content: items }, next: i };
+}
+
 /** 外部 .typ 反解析为 TipTap 文档模型；无法建模的指令行保留为 verbatimBlock。 */
 export function parseTypstToModel(source: string): {
   preamble: string[];
@@ -1048,22 +1116,13 @@ export function parseTypstToModel(source: string): {
       }
       continue;
     }
-    const bullet = /^-\s+(.*)$/.exec(line);
-    const ordered = /^\+\s+(.*)$/.exec(line);
-    if (bullet || ordered) {
-      const listType = bullet ? 'bulletList' : 'orderedList';
-      const items: DocNode[] = [];
-      const re = bullet ? /^-\s+(.*)$/ : /^\+\s+(.*)$/;
-      while (i < bodyLines.length && re.test(bodyLines[i])) {
-        const m = re.exec(bodyLines[i])!;
-        items.push({
-          type: 'listItem',
-          content: [{ type: 'paragraph', content: parseInline(m[1]) }],
-        });
-        i += 1;
+    if (/^\s*[-+]\s+/.test(line)) {
+      const listBlock = parseListBlock(bodyLines, i);
+      if (listBlock) {
+        content.push(listBlock.node);
+        i = listBlock.next;
+        continue;
       }
-      content.push({ type: listType, content: items });
-      continue;
     }
     const table = parseTypstTable(bodyLines, i);
     if (table) {

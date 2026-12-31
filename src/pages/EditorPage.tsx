@@ -57,8 +57,8 @@ import type {
 } from '../editor/typstModel';
 import { applyStyleToEditor, findStyle, makeCustomStyleId, parseCustomStyles, serializeCustomStyles } from '../editor/styles';
 import type { StyleDef } from '../editor/styles';
-import { buildPageFrames, caretPageFromOffset, parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
-import type { RenderStageMode } from '../editor/pageGeometry';
+import { buildLayoutCssVars, buildPageFrames, caretPageFromOffset, extractLayoutMetrics, parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
+import type { LayoutMetrics, RenderStageMode } from '../editor/pageGeometry';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
 import type {
@@ -194,6 +194,8 @@ export function EditorPage({
   const [renderMode, setRenderMode] = useState<RenderStageMode>('off');
   const [renderElapsedMs, setRenderElapsedMs] = useState(0);
   const [renderTruncated, setRenderTruncated] = useState(false);
+  // v0.1.8 测量驱动布局：真实基线/行距 → CSS 变量（只校准数值，不引入任何渲染层）
+  const [layoutMetrics, setLayoutMetrics] = useState<LayoutMetrics | null>(null);
   const [showGrid, setShowGrid] = useState(false);
   const [dialog, setDialog] = useState<null | 'link' | 'math' | 'footnote' | 'caption' | 'crossref' | 'bibliography' | 'help' | 'shortcuts' | 'style-create' | 'styles-apply' | 'headerfooter' | 'textbox' | 'pagesetup' | 'toc-custom'>(null);
   const [editingTextBox, setEditingTextBox] = useState<{ pos: number; text: string; vertical: boolean } | null>(null);
@@ -260,6 +262,8 @@ export function EditorPage({
     if (!pagesMode || renderPages.length === 0) return 0;
     return buildPageFrames(renderPages, 100).reduce((sum, f) => sum + f.heightPx + 24, 0);
   }, [pagesMode, renderPages]);
+  const layoutCssVars = useMemo(() => buildLayoutCssVars(layoutMetrics), [layoutMetrics]);
+  const layoutCalibrated = Object.keys(layoutCssVars).length > 0;
   const designId = useMemo(() => designFromPreamble(preamble), [preamble]);
   const customStyles = useMemo<StyleDef[]>(() => parseCustomStyles(preamble), [preamble]);
   const customStylesRef = useRef<StyleDef[]>([]);
@@ -588,12 +592,18 @@ export function EditorPage({
             } else {
               setPreviewSvg(null);
             }
+            // v0.1.8：同一份编译结果的第 1 页基线/字号 → 布局度量（失败/缺失时回退旧常量）
+            setLayoutMetrics(extractLayoutMetrics(res.metrics ?? null, preamble, res.pageCount || 1));
+          } else {
+            // 编译失败：按规格回退到 v0.1.7 现有布局常量（保留上次成功预览，但不沿用可能过期的度量）
+            setLayoutMetrics(null);
           }
         })
         .catch((e) => {
           setCompileOk(false);
           setCompileErrors([String(e)]);
           setCompileWarnings([]);
+          setLayoutMetrics(null);
         });
     }, 450);
     return () => window.clearTimeout(timer);
@@ -1476,11 +1486,19 @@ export function EditorPage({
               <div
                 className={`paper${pagesMode && renderPages.length > 0 ? ' is-hidden' : ''}`}
                 data-calibrated={paperGeometry.calibrated ? 'true' : 'false'}
+                data-layout-calibrated={layoutCalibrated ? 'true' : 'false'}
                 data-render-mode={renderMode}
                 style={{
-                  width: `${paperGeometry.widthPx}px`,
-                  minHeight: `${paperGeometry.heightPx}px`,
-                  padding: `${paperGeometry.marginYPx}px ${paperGeometry.marginXPx}px`,
+                  width: layoutCalibrated
+                    ? `var(--td-page-width, ${paperGeometry.widthPx}px)`
+                    : `${paperGeometry.widthPx}px`,
+                  minHeight: layoutCalibrated
+                    ? `var(--td-page-height, ${paperGeometry.heightPx}px)`
+                    : `${paperGeometry.heightPx}px`,
+                  padding: layoutCalibrated
+                    ? `var(--td-margin-top, ${paperGeometry.marginYPx}px) var(--td-margin-right, ${paperGeometry.marginXPx}px) var(--td-margin-bottom, ${paperGeometry.marginYPx}px) var(--td-margin-left, ${paperGeometry.marginXPx}px)`
+                    : `${paperGeometry.marginYPx}px ${paperGeometry.marginXPx}px`,
+                  ...(layoutCssVars as Record<string, string>),
                   ['--doc-font' as string]: `"${docTypography.font}", "SimSun", "Noto Serif CJK SC", sans-serif`,
                   ['--doc-size' as string]: `${docTypography.sizePt}pt`,
                 }}

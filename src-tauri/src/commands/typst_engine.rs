@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use chrono::Datelike;
 use typst::diag::{FileError, FileResult, SourceResult, Warned};
 use typst::foundations::{Bytes, Datetime};
-use typst::layout::{Abs, PagedDocument};
+use typst::layout::{Abs, Frame, FrameItem, FrameKind, PagedDocument, Point, Transform};
 use typst::syntax::{FileId, Source, VirtualPath};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
@@ -240,6 +240,23 @@ pub struct PageRender {
     pub height_pt: f64,
 }
 
+/// 单行度量（v0.1.8 测量驱动布局）：页面坐标系（pt，自页面顶部向下）中的文字基线 y 与字号。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaselineMetric {
+    pub baseline_pt: f64,
+    pub size_pt: f64,
+}
+
+/// 第 1 页的版面度量（v0.1.8）：供前端反向校准编辑态 CSS 变量，不引入任何渲染层。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageMetrics {
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub baselines: Vec<BaselineMetric>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompilePagesResult {
@@ -250,6 +267,65 @@ pub struct CompilePagesResult {
     pub page_count: usize,
     pub elapsed_ms: u64,
     pub truncated: bool,
+    /// v0.1.8：真实基线/字号度量（仅第 1 页；无内容或编译失败时为 None）。
+    pub metrics: Option<PageMetrics>,
+}
+
+/// 把局部坐标经线性变换映射到页面坐标（与 typst-svg 的 transform 语义一致）。
+fn apply_point(t: Transform, p: Point) -> Point {
+    Point::new(
+        t.sx.of(p.x) + t.kx.of(p.y) + t.tx,
+        t.ky.of(p.x) + t.sy.of(p.y) + t.ty,
+    )
+}
+
+/// 递归收集页面 frame 内的文字基线（pt）与字号（pt）。
+/// Typst 的 TextItem 位置即基线原点；嵌套 Group 通过其 transform 换算到页面坐标。
+fn collect_baselines(frame: &Frame, transform: Transform, out: &mut Vec<(f64, f64)>) {
+    for (pos, item) in frame.items() {
+        let item_transform = transform.pre_concat(Transform::translate(pos.x, pos.y));
+        match item {
+            FrameItem::Text(text) => {
+                let content = text.text.trim();
+                if !content.is_empty() {
+                    let p = apply_point(item_transform, Point::zero());
+                    out.push((p.y.to_pt(), text.size.to_pt()));
+                }
+            }
+            FrameItem::Group(group) => {
+                // Soft group 的 transform 参与坐标映射；Hard group 在 typst-svg 中以身份变换绘制
+                let child_transform = if group.frame.kind() == FrameKind::Hard {
+                    item_transform
+                } else {
+                    item_transform.pre_concat(group.transform)
+                };
+                collect_baselines(&group.frame, child_transform, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 提取第 1 页度量：同一基线上的多个 text run（混排/加粗）合并为一行，字号取该行最大值。
+fn extract_page_metrics(frame: &Frame) -> PageMetrics {
+    let mut raw: Vec<(f64, f64)> = Vec::new();
+    collect_baselines(frame, Transform::identity(), &mut raw);
+    raw.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut merged: Vec<BaselineMetric> = Vec::new();
+    for (y, size) in raw {
+        if let Some(last) = merged.last_mut() {
+            if (last.baseline_pt - y).abs() <= 1.0 {
+                last.size_pt = last.size_pt.max(size);
+                continue;
+            }
+        }
+        merged.push(BaselineMetric { baseline_pt: (y * 1000.0).round() / 1000.0, size_pt: (size * 100.0).round() / 100.0 });
+    }
+    PageMetrics {
+        width_pt: (frame.width().to_pt() * 100.0).round() / 100.0,
+        height_pt: (frame.height().to_pt() * 100.0).round() / 100.0,
+        baselines: merged,
+    }
 }
 
 /// 真实 Typst 逐页渲染：返回每页 SVG 与真实页面几何（pt），供画布「真实渲染校准底图」与页面缩略图使用。
@@ -273,6 +349,8 @@ pub fn compile_pages(
                     height_pt: page.frame.height().to_pt(),
                 });
             }
+            // v0.1.8：从同一份已编译页面提取第 1 页基线/字号度量（不重编译、不影响逐页 SVG）
+            let metrics = document.pages.first().map(|page| extract_page_metrics(&page.frame));
             Ok(CompilePagesResult {
                 ok: true,
                 truncated: page_count > pages.len(),
@@ -281,6 +359,7 @@ pub fn compile_pages(
                 warnings: result.warnings,
                 page_count,
                 elapsed_ms,
+                metrics,
             })
         }
         None => Ok(CompilePagesResult {
@@ -291,6 +370,7 @@ pub fn compile_pages(
             page_count: 0,
             elapsed_ms,
             truncated: false,
+            metrics: None,
         }),
     }
 }
@@ -669,11 +749,50 @@ mod tests {
         assert_eq!(multi.truncated, multi.page_count > MAX_RENDER_PAGES);
         assert!(multi.pages.iter().all(|p| p.svg.contains("<svg")), "多页每页都应有 SVG");
 
+        // v0.1.8：度量随同一次编译返回（不重编译、不影响逐页 SVG）
+        let metrics = single.metrics.as_ref().expect("成功编译应返回第 1 页度量");
+        assert_eq!(metrics.baselines.len(), single.pages[0].svg.matches("typst-text").count().min(metrics.baselines.len()).max(1));
+        assert!(metrics.baselines.len() >= 2, "默认模板至少应有标题与正文两条基线");
+        assert!(
+            metrics.baselines.windows(2).all(|w| w[1].baseline_pt > w[0].baseline_pt),
+            "基线应按 y 升序且不重复"
+        );
+        assert!(
+            metrics.baselines.iter().any(|b| (b.size_pt - 10.5).abs() < 0.3),
+            "应包含正文五号字号约 10.5pt：{:?}",
+            metrics.baselines
+        );
         // 未闭合源码：返回 ok=false 且不返回页面（前端保留上次成功渲染）
         let bad = compile_pages("#set text(\n".to_string(), None).expect("失败也应 Ok 结构");
         assert!(!bad.ok);
         assert!(bad.pages.is_empty());
         assert!(!bad.errors.is_empty(), "应返回真实诊断");
+        assert!(bad.metrics.is_none(), "编译失败时不应返回度量");
+    }
+
+    #[test]
+    fn v018_metrics_and_nested_list_hard_break_compile() {
+        // 校准脚本（scripts/measure-layout.mjs）可通过环境变量传入任意样本文档；
+        // 未设置时运行固定内置样本并断言嵌套列表/硬换行可编译且度量完整。
+        let custom = std::env::var("TYPDOC_METRICS_SAMPLE")
+            .ok()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        let assets = std::env::var("TYPDOC_METRICS_ASSETS").ok();
+        let sample = custom.clone().unwrap_or_else(|| {
+            let base = crate::commands::settings::default_typst_source("度量样本", &Settings::default());
+            format!(
+                "{base}\n\n= 一级标题\n\n第一段第一行 \\\n第一段第二行。\n\n第一段第三行继续。\n\n- 第一层\n  - 第二层\n    + 第三层\n"
+            )
+        });
+        let out = compile_pages(sample, assets).expect("compile_pages 不应返回 Err");
+        assert!(out.ok, "嵌套列表 + 硬换行应可编译: {:?}", out.errors);
+        let metrics = out.metrics.expect("应返回度量");
+        println!("METRICS_JSON {}", serde_json::to_string(&metrics).unwrap());
+        if custom.is_some() {
+            return;
+        }
+        assert!(metrics.baselines.len() >= 6, "样本应至少 6 条基线，实际 {}", metrics.baselines.len());
+        assert!(metrics.height_pt > 800.0 && metrics.width_pt > 500.0);
     }
 
     #[test]

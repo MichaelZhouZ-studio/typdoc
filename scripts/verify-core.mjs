@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createIdempotencySamples } from './fixture-samples.mjs';
 
 const require = createRequire(import.meta.url);
 function loadTS(rel) {
@@ -224,7 +225,7 @@ assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-hei
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
 assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
-assert.equal(tauriConf.version, '0.1.7');
+assert.equal(tauriConf.version, '0.1.8');
 
 // 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
 const newDocSource = [
@@ -580,7 +581,7 @@ assert.ok(/model\?: unknown/.test(typesSrc), 'SidecarData 需声明 model 快照
 
 // 21.10 构建磁盘纪律：prebuild 守卫、清理过期哈希目录与空间阈值检查存在
 const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-assert.equal(pkg.version, '0.1.7', 'package.json 版本应为 0.1.7');
+assert.equal(pkg.version, '0.1.8', 'package.json 版本应为 0.1.8');
 assert.equal(pkg.scripts.prebuild, 'node scripts/build-guard.mjs', 'npm run build 前必须运行磁盘守卫');
 const guardSrc = readFileSync(fileURLToPath(new URL('../scripts/build-guard.mjs', import.meta.url)), 'utf8');
 for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfsSync', 'rmSync', 'process.exit(1)']) {
@@ -1161,7 +1162,11 @@ assert.ok(blankSource.includes('= 未命名 7') && blankSource.includes('在这�
 const defaultsSrcV17 = readFileSync(fileURLToPath(new URL('../src/services/defaults.ts', import.meta.url)), 'utf8');
 const settingsRsV17 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/settings.rs', import.meta.url)), 'utf8');
 const draftsRsV17 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/drafts.rs', import.meta.url)), 'utf8');
-const settingsTemplateV17 = settingsRsV17.split('#[cfg(test)]')[0];
+// v0.1.8：只扫描 Rust `default_typst_source` 函数体（不再用 `#[cfg(test)]` 之前整段收窄，避免掩盖或误伤测试代码）
+const fnStart = settingsRsV17.indexOf('pub(crate) fn default_typst_source');
+const fnEnd = settingsRsV17.indexOf('\npub(crate) fn record_recent', fnStart);
+const settingsTemplateV17 = fnStart >= 0 && fnEnd > fnStart ? settingsRsV17.slice(fnStart, fnEnd) : '';
+assert.ok(settingsTemplateV17.length > 200 && settingsTemplateV17.includes('在这里开始输入正文。'), 'Rust 默认模板函数体应可精确提取');
 for (const kw of ['Z1', 'Z2', 'W1', 'W2', '验收', '测试表格']) {
   assert.ok(!defaultsSrcV17.includes(kw), `前端默认模板源码不得包含测试残留：${kw}`);
   assert.ok(!settingsTemplateV17.includes(kw), `Rust 默认模板源码不得包含测试残留：${kw}`);
@@ -1170,5 +1175,158 @@ assert.ok(draftsRsV17.includes('draft_ignore_marker') && draftsRsV17.includes('d
 assert.ok(draftsRsV17.includes("join(\"dismissed\")") || draftsRsV17.includes("join(\"dismissed\")"), '忽略标记文件名保持 dismissed');
 assert.ok(draftsRsV17.includes('out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at))'), '草稿列表按最近修改时间排序（只优先提示最近草稿）');
 
-console.log('verify-core: 29/29 PASS (含 v0.1.7 去底图叠影/标题单一真源/测试残留清除 + v0.1.6 主题/UI复刻/阶段B收尾)');
+// ===== 30. v0.1.8 P0-1：往返保真幂等性矩阵（model → serialize → parse → serialize） =====
+const matrixPreamble = model.preambleFromSettings(defaultsMod.DEFAULT_SETTINGS, '示例文档', installedFonts);
+const FIXTURE_DIR = fileURLToPath(new URL('../tests/fixtures', import.meta.url));
+const matrixSamples = createIdempotencySamples();
+const normNl = (text) => text.replace(/\r\n/g, '\n');
+const countOf = (text, needle) => text.split(needle).length - 1;
+assert.ok(matrixSamples.length >= 13, `幂等矩阵样本数应 >= 13，实际 ${matrixSamples.length}`);
+let fixtureCheckedV18 = 0;
+for (const { name, doc: sampleDoc } of matrixSamples) {
+  const s1 = model.serializeModelToTypst(matrixPreamble, sampleDoc);
+  const p1 = model.parseTypstToModel(s1);
+  const s2 = model.serializeModelToTypst(p1.preamble, p1.doc);
+  assert.equal(normNl(s2), normNl(s1), `幂等性失败[${name}]：第二次序列化输出与第一次不一致`);
+  const p2 = model.parseTypstToModel(s2);
+  assert.deepEqual(
+    (p1.doc.content ?? []).map((n) => n.type),
+    (p2.doc.content ?? []).map((n) => n.type),
+    `二次往返后顶层节点数量/顺序变化[${name}]`,
+  );
+  assert.deepEqual(p1.doc, p2.doc, `二次往返后模型（含 marks）不一致[${name}]`);
+  // .typz 保存 → 重开（state.json.model）→ 再保存：main.typ 与 model 快照均不漂移
+  const restored = model.restoreModelFromSidecar(s1, {
+    version: 1,
+    comments: [],
+    suggestions: [],
+    editorState: { mode: 'edit' },
+    model: sampleDoc,
+  });
+  assert.equal(restored.fromState, true, `[${name}] 有 model 快照时应以 model 为准`);
+  assert.deepEqual(restored.doc, sampleDoc, `save→reopen 后 model 快照漂移[${name}]`);
+  const s3 = model.serializeModelToTypst(restored.preamble, restored.doc);
+  assert.equal(normNl(s3), normNl(s1), `save→reopen→save 后 main.typ 漂移[${name}]`);
+  // 无 model 快照（外部 .typ / 旧 .typz）：兜底解析再保存仍稳定
+  const fallback1 = model.restoreModelFromSidecar(s1, null);
+  const s4 = model.serializeModelToTypst(fallback1.preamble, fallback1.doc);
+  assert.equal(normNl(s4), normNl(s1), `无 model 兜底重开再保存漂移[${name}]`);
+  // preamble 不重复注入
+  assert.equal(countOf(s3, '#import "@preview/pointless-size:0.1.3"'), 1, `[${name}] #import 重复注入`);
+  assert.equal(countOf(s3, '#set document('), 1, `[${name}] #set document 重复注入`);
+  assert.equal(countOf(s3, '#set page(') - countOf(s3, '#set page(header:'), 1, `[${name}] #set page 重复注入`);
+  assert.equal(countOf(s3, '#set par('), 1, `[${name}] #set par 重复注入`);
+  // tests/fixtures 夹具与期望输出一致性
+  const fixturePath = join(FIXTURE_DIR, `${name}.typ`);
+  const expectedPath = join(FIXTURE_DIR, `${name}.expected.typ`);
+  assert.ok(existsSync(fixturePath) && existsSync(expectedPath), `缺少夹具文件：${name}.typ / .expected.typ`);
+  const fixtureText = readFileSync(fixturePath, 'utf8');
+  const expectedText = readFileSync(expectedPath, 'utf8');
+  assert.equal(normNl(fixtureText), normNl(s1), `夹具 .typ 与当前序列化输出不一致：${name}`);
+  assert.equal(normNl(expectedText), normNl(s1), `夹具 .expected.typ 与期望输出不一致：${name}`);
+  const fixtureParsed = model.parseTypstToModel(fixtureText);
+  assert.equal(
+    normNl(model.serializeModelToTypst(fixtureParsed.preamble, fixtureParsed.doc)),
+    normNl(expectedText),
+    `夹具自身往返不幂等：${name}`,
+  );
+  fixtureCheckedV18 += 1;
+}
+assert.equal(fixtureCheckedV18, matrixSamples.length, '所有矩阵样本都应校验对应夹具');
+
+// 30.1 嵌套列表 3 层往返后结构不折叠
+const nestedSample = matrixSamples.find((s) => s.name === '05-nested-lists');
+const nestedSerialized = model.serializeModelToTypst(matrixPreamble, nestedSample.doc);
+assert.ok(
+  nestedSerialized.includes('- 第一层甲') &&
+    nestedSerialized.includes('  - 第二层乙') &&
+    nestedSerialized.includes('    + 第三层丙'),
+  '嵌套列表应按 2 空格缩进保留 3 个层级',
+);
+const nestedParsedDoc = model.parseTypstToModel(nestedSerialized).doc;
+const nestedTopList = nestedParsedDoc.content[0];
+const nestedLevel2 = nestedTopList.content[0].content.find((n) => n.type === 'bulletList');
+const nestedLevel3 = nestedLevel2?.content[0]?.content?.find((n) => n.type === 'orderedList');
+assert.ok(nestedLevel2 && nestedLevel3, '往返后 2/3 层嵌套列表结构应保留');
+assert.equal(nestedLevel2.content.length, 2, '第二层应有两个列表项（乙、己）');
+
+// 30.2 硬换行往返稳定（序列化为行尾反斜杠，不再丢反斜杠 / 变成普通空格）
+const specialSample = matrixSamples.find((s) => s.name === '10-special-chars');
+const specialSerialized = model.serializeModelToTypst(matrixPreamble, specialSample.doc);
+assert.ok(specialSerialized.includes('第一行\\\n第二行'), '硬换行应序列化为行尾反斜杠 + 换行');
+assert.ok(
+  model.parseTypstToModel(specialSerialized).doc.content.some(
+    (p) => (p.content ?? []).some((c) => c.type === 'hardBreak'),
+  ),
+  '硬换行应可反解析回 hardBreak 节点',
+);
+assert.ok(specialSerialized.includes('\\# \\$ \\[ \\] \\= \\@ \\< \\> \\\\'), '特殊字符应逐字符转义且往返不丢');
+
+// 30.3 textStyle 多属性（字体+字号+颜色）规范化往返：不产生嵌套拆分漂移
+const marksSample = matrixSamples.find((s) => s.name === '11-marks');
+const marksSerialized = model.serializeModelToTypst(matrixPreamble, marksSample.doc);
+assert.ok(
+  marksSerialized.includes('#text(font: "SimSun")[#text(size: 14pt)[#text(fill: rgb("#c0392b"))[彩色大字]]]'),
+  'textStyle 多属性应按 font→size→color 规范嵌套输出',
+);
+assert.ok(!marksSerialized.includes('zh:'), 'textStyle.fontSize 不得输出非法 zh: 写法');
+
+// ===== 31. v0.1.8 P0-3：测量驱动布局（度量提取 / CSS 变量注入 / 回退 / 无渲染层） =====
+const metricsPreamble = ['#set page(paper: "a4", margin: (top: 2.5cm, bottom: 2.5cm, left: 2.5cm, right: 2.5cm))'];
+const metricsInput = {
+  widthPt: 595.28,
+  heightPt: 841.89,
+  baselines: [
+    { baselinePt: 80.98, sizePt: 14.7 },
+    { baselinePt: 96.08, sizePt: 10.5 },
+    { baselinePt: 110.13, sizePt: 10.5 },
+    { baselinePt: 124.18, sizePt: 10.5 },
+    { baselinePt: 143.96, sizePt: 10.5 },
+    { baselinePt: 158.01, sizePt: 10.5 },
+  ],
+};
+const metricsV18 = geoMod.extractLayoutMetrics(metricsInput, metricsPreamble, 1);
+assert.ok(metricsV18, '应能从基线度量提取布局指标');
+assert.equal(metricsV18.lineHeightPt, 14.05, '正文行距应为相邻基线差中位数 14.05pt');
+assert.equal(metricsV18.paraAfterPt, 5.73, '段后距应为 19.78-14.05=5.73pt');
+assert.equal(metricsV18.paraBeforePt, 0, 'Typst 段落间距为单值 spacing，段前记为 0');
+assert.equal(metricsV18.capacity, 49, 'A4 可用高度 700.15pt / 14.05pt 应可容纳 49 行');
+assert.equal(metricsV18.bodySizePt, 10.5, '正文字号应取出现次数最多的 10.5pt');
+assert.deepEqual(metricsV18.fontSizesPt, [10.5, 14.7], '应提取到正文与标题两种字号');
+assert.ok(metricsV18.sizeLineHeights.some((s) => s.sizePt === 14.7 && s.lineHeightPt > 14.05), '标题字号行高应按字号比例推导');
+assert.equal(metricsV18.baselinesPt.length, 6, '基线序列应完整');
+assert.deepEqual(metricsV18.lineGapsPt, [15.1, 14.05, 14.05, 19.78, 14.05], '相邻基线差序列应与输入一致');
+assert.ok(Math.abs(metricsV18.marginTopPt - 70.87) < 0.01 && Math.abs(metricsV18.marginRightPt - 70.87) < 0.01, '四边页边距应换算为 pt');
+const metricsVars = geoMod.buildLayoutCssVars(metricsV18);
+for (const key of ['--td-line-height', '--td-para-before', '--td-para-after', '--td-page-width', '--td-page-height', '--td-margin-top', '--td-margin-right', '--td-margin-bottom', '--td-margin-left', '--td-page-capacity', '--td-baseline-grid']) {
+  assert.ok(typeof metricsVars[key] === 'string' && metricsVars[key].length > 0, `缺少布局 CSS 变量：${key}`);
+}
+assert.equal(metricsVars['--td-line-height'], '18.73px', '14.05pt 应按 96/72 换算为 18.73px');
+assert.equal(metricsVars['--td-page-width'], '793.71px', '595.28pt 应换算为 793.71px');
+assert.equal(metricsVars['--td-page-capacity'], '49', '页容量变量应为 49');
+assert.deepEqual(geoMod.buildLayoutCssVars(null), {}, '无度量时返回空对象，CSS 回退旧常量');
+assert.equal(geoMod.extractLayoutMetrics(null, metricsPreamble), null, '无度量返回 null');
+assert.equal(geoMod.extractLayoutMetrics({ widthPt: 595.28, heightPt: 841.89, baselines: [{ baselinePt: 96.08, sizePt: 10.5 }] }, metricsPreamble), null, '单行无相邻基线时返回 null 回退');
+// 四边独立页边距解析
+const fourSide = geoMod.parsePageMarginsPt(['#set page(paper: "a4", margin: (top: 2cm, bottom: 3cm, left: 1.5cm, right: 2.5cm))']);
+assert.ok(Math.abs(fourSide.topPt - 56.69) < 0.02 && Math.abs(fourSide.bottomPt - 85.04) < 0.02, '四边页边距 top/bottom 解析');
+assert.ok(Math.abs(fourSide.leftPt - 42.52) < 0.02 && Math.abs(fourSide.rightPt - 70.87) < 0.02, '四边页边距 left/right 解析');
+// 静态约束：EditorPage 注入变量、CSS 消费变量并带旧常量回退、无任何渲染层/CSS 魔法
+const editorSrcV18 = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+const globalCssV18 = readFileSync(fileURLToPath(new URL('../src/styles/global.css', import.meta.url)), 'utf8');
+const geoV18 = readFileSync(fileURLToPath(new URL('../src/editor/pageGeometry.ts', import.meta.url)), 'utf8');
+const engineV18 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/typst_engine.rs', import.meta.url)), 'utf8');
+assert.ok(editorSrcV18.includes('extractLayoutMetrics(res.metrics') && editorSrcV18.includes('buildLayoutCssVars(layoutMetrics)'), 'EditorPage 必须从 compile_pages 度量计算 CSS 变量');
+assert.ok(editorSrcV18.includes('...(layoutCssVars as Record<string, string>)'), 'CSS 变量应写入编辑态根节点 .paper');
+assert.ok(editorSrcV18.includes('setLayoutMetrics(null)'), '编译失败/度量缺失应回退旧常量');
+assert.ok(globalCssV18.includes('line-height: var(--td-line-height, 1.75)'), '正文行高应消费 --td-line-height 且回退 1.75');
+assert.ok(globalCssV18.includes('margin: var(--td-para-before, 0) 0 var(--td-para-after, 0.5em)'), '段落间距应消费变量且回退 0.5em');
+assert.ok(!/\.paper[^}]*background-image/s.test(globalCssV18) || !globalCssV18.includes('td-baseline-grid'), '不得用基线网格图/渲染层替代数值校准');
+const geoV18Code = geoV18.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+assert.ok(!geoV18Code.includes('canvas') && !geoV18Code.includes('createElement') && !geoV18Code.includes('<svg'), '布局度量不得引入 canvas/SVG 渲染层');
+assert.ok(engineV18.includes('pub struct BaselineMetric') && engineV18.includes('pub struct PageMetrics') && engineV18.includes('fn extract_page_metrics'), 'Rust 侧应输出每页基线/字号度量');
+assert.ok(engineV18.includes('document.pages.first().map(|page| extract_page_metrics(&page.frame))'), '度量必须复用同一次编译的页面，不重编译');
+assert.equal((engineV18.match(/let result = compile_document\(/g) ?? []).length >= 2, true, 'compile_pages 仍走既有 compile_document 链路');
+
+console.log('verify-core: 31/31 PASS (含 v0.1.8 幂等矩阵/夹具/布局度量 = 30/30 全保留 + v0.1.7 全部断言)');
 

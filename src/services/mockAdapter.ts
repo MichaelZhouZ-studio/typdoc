@@ -190,7 +190,7 @@ export function createMockAdapter(): TypDocBridge {
 
     async compilePages(): Promise<CompilePagesResult> {
       // 浏览器 mock 无 Rust 编译器：不提供真实分页，画布回退到 CSS 几何。
-      return { ok: true, pages: [], errors: [], warnings: [], pageCount: 1, elapsedMs: 0, truncated: false };
+      return { ok: true, pages: [], errors: [], warnings: [], pageCount: 1, elapsedMs: 0, truncated: false, metrics: null };
     },
 
     async compilePreview(): Promise<CompileResult> {

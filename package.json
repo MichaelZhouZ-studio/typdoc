@@ -1,13 +1,14 @@
 {
   "name": "typdoc",
   "private": true,
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "prebuild": "node scripts/build-guard.mjs",
     "guard": "node scripts/build-guard.mjs",
     "verify:dom": "node scripts/verify-dom.mjs",
+    "verify:all": "node scripts/verify-all.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

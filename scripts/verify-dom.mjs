@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { buildSync } from 'esbuild';
 import { createRequire } from 'node:module';
-import { writeFileSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +25,8 @@ import { CrossReferenceDialog } from './src/components/InsertDialogs.tsx';
 import { defaultHeaderFooter, defaultPageSetup, parseTypstToModel } from './src/editor/typstModel.ts';
 import { EditorPage } from './src/pages/EditorPage.tsx';
 import { buildDefaultTypstSource, DEFAULT_SETTINGS } from './src/services/defaults.ts';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS };
+import { buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } from './src/editor/pageGeometry.ts';
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
 `;
 
 const out = buildSync({
@@ -40,7 +41,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -275,4 +276,55 @@ const layerNoModeV17 = renderToStaticMarkup(React.createElement(PageRenderLayer,
 }));
 ok(layerNoModeV17.includes('aria-label="Typst 真实排版分页预览"') && !layerNoModeV17.includes('opacity'), '分页预览层为只读互斥视图且无叠影透明度');
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.7 去底图叠影/空白文档无残留/编辑态单层)`);
+// ---- v0.1.8：A1–A14 可组件级覆盖项 + 测量驱动布局纯函数 ----
+const editorSrcV18 = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+const globalCssV18 = readFileSync(fileURLToPath(new URL('../src/styles/global.css', import.meta.url)), 'utf8');
+ok(editorSrcV18.includes("useState<RenderStageMode>('off')"), 'A6 编辑态默认 renderMode=off');
+ok(editorSrcV18.includes('pagesMode && renderPages.length > 0 && (\n                <PageRenderLayer pages={renderPages} />'), '分页预览与编辑态互斥：PageRenderLayer 只在 pages 分支渲染');
+ok(editorSrcV18.includes("setEditable(mode !== 'view' && renderMode !== 'pages')"), '分页预览期间编辑层不可编辑');
+ok(editorSrcV18.includes("className={`paper${pagesMode && renderPages.length > 0 ? ' is-hidden' : ''}`}"), '分页预览时编辑纸张隐藏（互斥单层）');
+ok(globalCssV18.includes('.paper.is-hidden') && globalCssV18.includes('.page-render-layer'), '分页预览样式保留');
+ok(caretPageFromOffset(0, 1000, 3) === 1 && caretPageFromOffset(999, 1000, 3) === 1, '光标页估算：第 1 页边界');
+ok(caretPageFromOffset(1000, 1000, 3) === 2 && caretPageFromOffset(5000, 1000, 3) === 3, '光标页估算：分页递增并夹到末页');
+ok(editorSrcV18.includes('光标约在第') && editorSrcV18.includes('第 {caretPage}/{pageCount} 页'), '横幅/状态栏保留光标页估算与第 X/Y 页');
+ok(editorSrcV18.includes('if (success) {') && editorSrcV18.includes('setRenderPages(res.pages)'), '成功分支才更新真实渲染页');
+ok(!editorSrcV18.includes('setRenderPages([])') && editorSrcV18.includes('setPreviewSvg(res.pages[0].svg)'), '失败分支不得清空上次成功渲染/预览');
+ok(editorSrcV18.includes('setLayoutMetrics(null)'), '编译失败时布局度量回退旧常量');
+const samplePreambleV18 = [
+  '#set page(paper: "a4", margin: (top: 2.5cm, bottom: 2.5cm, left: 2.5cm, right: 2.5cm))',
+];
+const marginsV18 = parsePageMarginsPt(samplePreambleV18);
+ok(Math.abs(marginsV18.topPt - 70.866) < 0.01 && Math.abs(marginsV18.leftPt - 70.866) < 0.01, '四边页边距 cm→pt 换算（2.5cm≈70.87pt）');
+const pageMetricsV18 = {
+  widthPt: 595.28,
+  heightPt: 841.89,
+  baselines: [
+    { baselinePt: 80.98, sizePt: 14.7 },
+    { baselinePt: 96.08, sizePt: 10.5 },
+    { baselinePt: 110.13, sizePt: 10.5 },
+    { baselinePt: 124.18, sizePt: 10.5 },
+    { baselinePt: 143.96, sizePt: 10.5 },
+    { baselinePt: 158.01, sizePt: 10.5 },
+  ],
+};
+const lm = extractLayoutMetrics(pageMetricsV18, samplePreambleV18, 1);
+ok(Boolean(lm), 'extractLayoutMetrics 应返回度量');
+if (lm) {
+  ok(Math.abs(lm.lineHeightPt - 14.05) < 0.05, `行距应为相邻基线差中位数 14.05pt，实际 ${lm.lineHeightPt}`);
+  ok(Math.abs(lm.paraAfterPt - 5.73) < 0.1, `段后距应为 5.73pt，实际 ${lm.paraAfterPt}`);
+  ok(lm.paraBeforePt === 0 && lm.capacity > 40, '段前 0 + 页容量推导');
+  ok(lm.baselinesPt.length === 6 && lm.lineGapsPt.length === 5, '基线序列与相邻基线差序列完整');
+  ok(Math.abs(lm.marginTopPt - 70.87) < 0.05, '四边页边距写入度量');
+}
+const cssVarsV18 = buildLayoutCssVars(lm);
+for (const key of ['--td-line-height', '--td-para-before', '--td-para-after', '--td-page-width', '--td-page-height', '--td-margin-top', '--td-margin-right', '--td-margin-bottom', '--td-margin-left', '--td-page-capacity', '--td-baseline-grid']) {
+  ok(Boolean(cssVarsV18[key]), `布局 CSS 变量缺失：${key}`);
+}
+ok(cssVarsV18['--td-line-height'] === '18.73px', `行距应换算为 18.73px（14.05pt*96/72），实际 ${cssVarsV18['--td-line-height']}`);
+ok(Object.keys(buildLayoutCssVars(null)).length === 0, '无度量时应返回空对象以回退旧常量');
+ok(extractLayoutMetrics(null, samplePreambleV18) === null, '无度量输入返回 null');
+ok(extractLayoutMetrics({ widthPt: 595.28, heightPt: 841.89, baselines: [{ baselinePt: 96.08, sizePt: 10.5 }] }, samplePreambleV18) === null, '单行无相邻基线时回退 null');
+ok(editorSrcV18.includes('extractLayoutMetrics(res.metrics') && editorSrcV18.includes('layoutCssVars'), 'EditorPage 已注入度量 CSS 变量');
+ok(globalCssV18.includes('line-height: var(--td-line-height, 1.75)') && globalCssV18.includes('margin: var(--td-para-before, 0) 0 var(--td-para-after, 0.5em)'), '编辑态 CSS 消费布局变量并带旧常量回退');
+
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量)`);

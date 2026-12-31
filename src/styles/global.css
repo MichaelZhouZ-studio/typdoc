@@ -594,13 +594,13 @@ textarea:focus {
   min-height: 700px;
   font-family: var(--doc-font, 'DengXian', 'SimSun', 'Noto Serif CJK SC', serif);
   font-size: var(--doc-size, 10.5pt);
-  line-height: 1.75;
+  line-height: var(--td-line-height, 1.75);
   text-align: justify;
   color: #1f1f1f;
 }
 
 .paper .ProseMirror p {
-  margin: 0 0 0.5em;
+  margin: var(--td-para-before, 0) 0 var(--td-para-after, 0.5em);
   text-indent: 2em;
 }
 
