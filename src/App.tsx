@@ -8,10 +8,13 @@ import {
   SavePromptDialog,
   ShortcutsDialog,
 } from './components/Dialogs';
-import { Sidebar } from './components/Sidebar';
+import { WordTitleBar } from './components/WordTitleBar';
+import { WordStartNav } from './components/WordStartNav';
+import { BackstagePage, type BackstageSection } from './pages/BackstagePage';
 import { EditorPage } from './pages/EditorPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StartPage } from './pages/StartPage';
+import type { RecentTab } from './components/RecentFilesList';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from './services/defaults';
 import { bridge } from './services';
 import type {
@@ -61,8 +64,12 @@ export default function App() {
   const [recent, setRecent] = useState<RecentFile[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   const [shortcuts, setShortcuts] = useState<ShortcutItem[]>([]);
-  const [view, setView] = useState<'start' | 'options' | 'about' | 'editor'>('start');
+  const [view, setView] = useState<'start' | 'options' | 'about' | 'editor' | 'backstage'>('start');
   const [activeDoc, setActiveDoc] = useState<DocumentFile | null>(null);
+  const [backstageSection, setBackstageSection] = useState<BackstageSection>('home');
+  const [recentKeyword, setRecentKeyword] = useState('');
+  const [recentTab, setRecentTab] = useState<RecentTab>('recent');
+  const [docStats, setDocStats] = useState({ pageCount: 1, wordCount: 0 });
   const [dialog, setDialog] = useState<'shortcuts' | 'notice' | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -349,30 +356,111 @@ export default function App() {
     });
   }, [leaveEditor]);
 
+  const openBackstage = useCallback((section: BackstageSection) => {
+    setBackstageSection(section);
+    setView('backstage');
+  }, []);
+
+  const quickEvent = useCallback((kind: string) => {
+    window.dispatchEvent(new CustomEvent(`typdoc-quick-${kind}`));
+  }, []);
+
+  const handleExportImage = useCallback(async () => {
+    if (!activeDoc) {
+      notify('请先打开或新建一个文档');
+      return;
+    }
+    try {
+      const content = guardRef.current?.getState().content ?? activeDoc.content;
+      const target = await bridge.pickSavePath(
+        baseName(replaceExtension(activeDoc.path, '.svg')) || '文档.svg',
+        'svg',
+      );
+      if (!target) return;
+      const written = await bridge.exportSvgPreview(content, target, activeDoc.assetsDir);
+      notify(`图片（SVG）已导出：${written}`);
+    } catch (error) {
+      notify(`导出图片失败：${String(error)}`);
+    }
+  }, [activeDoc, notify]);
+
+  const handleOpenFromRecent = useCallback(
+    async (path: string) => {
+      await leaveEditor(async () => {
+        await handleOpenPath(path);
+        await refreshRecent();
+      });
+    },
+    [handleOpenPath, leaveEditor, refreshRecent],
+  );
+
+  const handleCloseDocument = useCallback(async () => {
+    await leaveEditor(async () => {
+      setActiveDoc(null);
+      setView('start');
+    });
+  }, [leaveEditor]);
+
   return (
     <ThemeProvider mode={settings.theme as ThemeMode}>
       <div className="app-shell">
-        <div className="word-titlebar">
-          <span className="titlebar-name">TypDoc</span>
-          <span className="titlebar-doc">{activeDoc ? docDisplayName(activeDoc) : '开始'}</span>
-          <span className="titlebar-spacer" />
-          <span>v0.0.4</span>
-        </div>
+        <WordTitleBar
+          docTitle={activeDoc ? `${docDisplayName(activeDoc)} - TypDoc` : 'TypDoc'}
+          onSearch={() => {
+            if (view === 'editor') quickEvent('find');
+            else openBackstage('home');
+          }}
+          onHelp={() => setDialog('shortcuts')}
+          autoSave={settings.autoSave}
+          onToggleAutoSave={() => updateSettings({ autoSave: !settings.autoSave })}
+        />
         <div className="app-body">
-          <Sidebar
-            view={view}
-            onNew={() => void handleNewBlank()}
-            onOpen={() => setOpenRequest((n) => n + 1)}
-            onOptions={() => setView('options')}
-            onAbout={() => setView('about')}
-          />
-          <main className="main" style={view === 'editor' ? { padding: 0, overflow: 'hidden' } : undefined}>
+          {view === 'backstage' && (
+            <BackstagePage
+              section={backstageSection}
+              onSectionChange={setBackstageSection}
+              recent={recent}
+              keyword={recentKeyword}
+              onKeywordChange={setRecentKeyword}
+              tab={recentTab}
+              onTabChange={setRecentTab}
+              doc={activeDoc}
+              pageCount={docStats.pageCount}
+              wordCount={docStats.wordCount}
+              onBack={() => setView(activeDoc ? 'editor' : 'start')}
+              onNewBlank={() => void handleNewBlank()}
+              onOpenPath={(path) => void handleOpenFromRecent(path)}
+              onPickFile={() => void handlePickFile()}
+              onSave={() => {
+                if (activeDoc) quickEvent('save');
+                else notify('当前没有打开的文档');
+              }}
+              onSaveAs={() => quickEvent('saveas')}
+              onExportPdf={() => quickEvent('exportpdf')}
+              onExportImage={() => void handleExportImage()}
+              onPrint={() => quickEvent('print')}
+              onCloseDoc={() => void handleCloseDocument()}
+              onOptions={() => setView('options')}
+              onAccount={() => setView('about')}
+            />
+          )}
+          {view !== 'backstage' && view !== 'editor' && (
+            <WordStartNav
+              view={view}
+              onStart={() => setView('start')}
+              onNew={() => void handleNewBlank()}
+              onOpen={() => setOpenRequest((n) => n + 1)}
+              onAccount={() => setView('about')}
+              onOptions={() => setView('options')}
+            />
+          )}
+          <main className="main">
             {view === 'start' && (
               <StartPage
                 recent={recent}
                 openRequest={openRequest}
                 onNewBlank={() => void handleNewBlank()}
-                onOpenPath={(path) => void handleOpenPath(path)}
+                onOpenPath={(path) => void handleOpenFromRecent(path)}
                 onPickFile={() => void handlePickFile()}
                 onClearRecent={() => void clearRecent()}
               />
@@ -392,7 +480,9 @@ export default function App() {
               />
             )}
             {view === 'about' && <AboutPage onShowNotice={() => setDialog('notice')} />}
-            {view === 'editor' && activeDoc && (
+          </main>
+          {(view === 'editor' || view === 'backstage') && activeDoc && (
+            <div className={`editor-mount${view === 'backstage' ? ' hidden' : ''}`}>
               <EditorPage
                 key={activeDoc.path}
                 doc={activeDoc}
@@ -405,9 +495,11 @@ export default function App() {
                 onExportPdf={handleExportPdf}
                 onBack={() => void handleBack()}
                 onNotify={notify}
+                onOpenBackstage={openBackstage}
+                onStats={setDocStats}
               />
-            )}
-          </main>
+            </div>
+          )}
         </div>
       </div>
 

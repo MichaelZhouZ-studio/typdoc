@@ -195,6 +195,10 @@ export function createMockAdapter(): TypDocBridge {
       throw new Error('PDF 导出需要 Tauri 桌面版（真实 Typst 编译器）');
     },
 
+    async exportSvgPreview(): Promise<string> {
+      throw new Error('SVG 导出需要 Tauri 桌面版（真实 Typst 编译器）');
+    },
+
     async openInShell(): Promise<void> {
       // 浏览器态不可打开外部程序。
     },

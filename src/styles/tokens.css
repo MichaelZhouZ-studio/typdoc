@@ -1,27 +1,36 @@
-/* Word 365 结构密度与配色：语义 token，四套主题（auto 运行时解析为 light / dark）。 */
+/* Word 365 / Fluent 配色与结构密度：语义 token，四套主题（auto 运行时解析为 light / dark）。 */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #f3f3f3;
-  --fg: #201f1f;
-  --muted: #616161;
-  --accent: #185abd;
-  --accent-hover: #144a9c;
+  --word-blue: #2b579a;
+  --word-blue-hover: #244a83;
+  --canvas-gray: #f3f2f1;
+  --page-white: #ffffff;
+  --text-primary: #252525;
+  --text-secondary: #605e5c;
+  --radius-control: 3px;
+  --font-ui: "Segoe UI", "Aptos", "Microsoft YaHei UI", "DengXian", sans-serif;
+
+  --bg: #f3f2f1;
+  --fg: #252525;
+  --muted: #605e5c;
+  --accent: #2b579a;
+  --accent-hover: #244a83;
   --accent-fg: #ffffff;
-  --accent-soft: #e8f0fc;
+  --accent-soft: #e6effa;
   --card: #ffffff;
-  --border: #d6d6d6;
-  --border-strong: #b8b8b8;
-  --hover: #ebebeb;
-  --sidebar-bg: #f2f2f2;
-  --sidebar-fg: #242424;
+  --border: #d8d6d4;
+  --border-strong: #b9b6b3;
+  --hover: #ebeae8;
+  --sidebar-bg: #f3f2f1;
+  --sidebar-fg: #252525;
   --input-bg: #ffffff;
-  --input-border: #b4b4b4;
+  --input-border: #c8c6c4;
   --code-bg: #f7f7f7;
-  --ribbon-bg: #fafafa;
-  --titlebar-bg: #185abd;
-  --titlebar-fg: #ffffff;
-  --canvas-bg: #e6e6e6;
+  --ribbon-bg: #f3f2f1;
+  --titlebar-bg: #f3f2f1;
+  --titlebar-fg: #252525;
+  --canvas-bg: #f3f2f1;
   --paper-bg: #ffffff;
   --mark-bg: #fff2a8;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -29,34 +38,50 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #1f1f1f;
-  --fg: #e8e8e8;
-  --muted: #a0a0a0;
-  --accent: #5b9dff;
-  --accent-hover: #7ab0ff;
+  --word-blue: #6aa6f0;
+  --word-blue-hover: #85b7f5;
+  --canvas-gray: #202020;
+  --page-white: #2b2b2b;
+  --text-primary: #f3f3f3;
+  --text-secondary: #b5b5b5;
+  --radius-control: 3px;
+
+  --bg: #202020;
+  --fg: #f3f3f3;
+  --muted: #b5b5b5;
+  --accent: #6aa6f0;
+  --accent-hover: #85b7f5;
   --accent-fg: #101820;
-  --accent-soft: #243851;
-  --card: #282828;
-  --border: #3d3d3d;
-  --border-strong: #555555;
-  --hover: #333333;
+  --accent-soft: #263a52;
+  --card: #292929;
+  --border: #3f3f3f;
+  --border-strong: #575757;
+  --hover: #343434;
   --sidebar-bg: #252525;
-  --sidebar-fg: #e2e2e2;
-  --input-bg: #1e1e1e;
+  --sidebar-fg: #e8e8e8;
+  --input-bg: #1d1d1d;
   --input-border: #555555;
   --code-bg: #1b1b1b;
-  --ribbon-bg: #2a2a2a;
-  --titlebar-bg: #2c4f86;
-  --titlebar-fg: #ffffff;
-  --canvas-bg: #171717;
+  --ribbon-bg: #252525;
+  --titlebar-bg: #252525;
+  --titlebar-fg: #f3f3f3;
+  --canvas-bg: #1a1a1a;
   --paper-bg: #f8f8f8;
   --mark-bg: #6d5c1e;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
-/* 经典蓝：老版 Word 蓝色顶栏与浅蓝界面。 */
+/* 经典蓝：Word 2016 蓝色顶栏与浅蓝界面。 */
 :root[data-theme='classic-blue'] {
   color-scheme: light;
+  --word-blue: #2b579a;
+  --word-blue-hover: #22467c;
+  --canvas-gray: #eaf1f8;
+  --page-white: #ffffff;
+  --text-primary: #1c3047;
+  --text-secondary: #506b86;
+  --radius-control: 3px;
+
   --bg: #eaf1f8;
   --fg: #1c3047;
   --muted: #506b86;

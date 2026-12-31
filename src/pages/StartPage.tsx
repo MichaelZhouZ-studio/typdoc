@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { zhCN } from '../i18n/zh-CN';
-import { APP_AUTHOR, APP_VERSION, formatDateTime } from '../services/defaults';
+import { useEffect, useRef, useState } from 'react';
+import { RecentFilesList, type RecentTab } from '../components/RecentFilesList';
+import { WordIcon } from '../components/FluentIcons';
 import type { RecentFile } from '../services/types';
 
 interface StartPageProps {
@@ -12,93 +12,51 @@ interface StartPageProps {
   onClearRecent: () => void;
 }
 
+/** 按 Word 开始页截图复刻：新建标题 + 空白文档卡片 + 最近文件区。 */
 export function StartPage({
   recent,
   openRequest,
   onNewBlank,
   onOpenPath,
   onPickFile,
-  onClearRecent,
 }: StartPageProps) {
   const [keyword, setKeyword] = useState('');
+  const [tab, setTab] = useState<RecentTab>('recent');
+  const lastOpenRequest = useRef(openRequest);
 
   useEffect(() => {
-    if (openRequest > 0) onPickFile();
+    if (openRequest > lastOpenRequest.current) onPickFile();
+    lastOpenRequest.current = openRequest;
   }, [openRequest, onPickFile]);
 
-  const filtered = recent.filter((r) =>
-    r.name.toLowerCase().includes(keyword.trim().toLowerCase()),
-  );
-
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">新建</h1>
-          <div className="page-subtitle">{zhCN.start.subtitle}</div>
+    <div className="word-start-page">
+      <div className="word-new-header">
+        <div className="word-new-heading">
+          <WordIcon name="chevronDown" size={16} />
+          <h1>新建</h1>
         </div>
-        <button type="button" className="btn" onClick={onPickFile}>
-          {zhCN.start.openLocal}
+        <button type="button" className="word-link-button" onClick={onNewBlank}>
+          更多模板 <WordIcon name="arrowRight" size={14} />
         </button>
       </div>
 
-      <h2 className="start-section-title">空白文档</h2>
-      <button type="button" className="blank-tile" onClick={onNewBlank}>
-        <span className="blank-thumb" aria-hidden="true">
-          <span className="thumb-title" />
-          <span className="thumb-line" style={{ width: '100%' }} />
-          <span className="thumb-line" style={{ width: '94%' }} />
-          <span className="thumb-line" style={{ width: '98%' }} />
-          <span className="thumb-line" style={{ width: '86%' }} />
-          <span className="thumb-line" style={{ width: '96%' }} />
-          <span className="thumb-line" style={{ width: '72%' }} />
-        </span>
-        <span className="blank-tile-title">{zhCN.start.blankCardTitle}</span>
-        <span className="blank-tile-desc">{zhCN.start.blankCardDesc}</span>
-      </button>
+      <div className="word-template-row">
+        <button type="button" className="word-template-card" onClick={onNewBlank} title="新建空白文档">
+          <span className="word-template-thumb" aria-hidden="true" />
+          <span className="word-template-label">空白文档</span>
+        </button>
+      </div>
 
-      <div className="section-head">
-        <h3>{zhCN.start.recentTitle}</h3>
-        <div className="section-tools">
-          <input
-            className="search-input"
-            type="search"
-            value={keyword}
-            placeholder={zhCN.start.searchPlaceholder}
-            onChange={(e) => setKeyword(e.target.value)}
-          />
-          <button type="button" className="btn" onClick={onClearRecent} disabled={recent.length === 0}>
-            {zhCN.settings.clearRecent}
-          </button>
-        </div>
-      </div>
-      <div className="card recent-list">
-        {filtered.length === 0 ? (
-          <div className="empty-state">
-            {recent.length === 0 ? zhCN.start.emptyRecent : zhCN.start.noMatch}
-          </div>
-        ) : (
-          filtered.map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              className="recent-row"
-              title={item.path}
-              onClick={() => onOpenPath(item.path)}
-            >
-              <span className="recent-name">{item.name}</span>
-              <span className="recent-path">{item.path}</span>
-              <span className="recent-time">{formatDateTime(item.modifiedAt)}</span>
-            </button>
-          ))
-        )}
-      </div>
-      <p className="page-subtitle" style={{ marginTop: 12 }}>
-        {zhCN.start.previewNote}
-      </p>
-      <footer className="start-footer">
-        TypDoc v{APP_VERSION} · 作者：{APP_AUTHOR}
-      </footer>
+      <RecentFilesList
+        recent={recent}
+        keyword={keyword}
+        onKeywordChange={setKeyword}
+        tab={tab}
+        onTabChange={setTab}
+        onOpenPath={onOpenPath}
+        onMoreDocuments={onPickFile}
+      />
     </div>
   );
 }

@@ -45,6 +45,7 @@ pub fn run() {
             commands::snapshots::cleanup_snapshots,
             commands::typst_engine::compile_preview,
             commands::typst_engine::export_pdf,
+            commands::typst_engine::export_svg_preview,
             commands::typst_engine::prepare_print_pdf,
             commands::typst_engine::open_in_shell,
             commands::typst_engine::typst_compile_smoke,

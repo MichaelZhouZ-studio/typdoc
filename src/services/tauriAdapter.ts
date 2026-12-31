@@ -31,6 +31,8 @@ export function createTauriAdapter(): TypDocBridge {
       invoke<CompileResult>('compile_preview', { source, assetsDir }),
     exportPdf: (source, targetPath, assetsDir = null) =>
       invoke<{ path: string; bytes: number }>('export_pdf', { source, targetPath, assetsDir }),
+    exportSvgPreview: (source, targetPath, assetsDir = null) =>
+      invoke<string>('export_svg_preview', { source, targetPath, assetsDir }),
     openInShell: (path) => invoke<void>('open_in_shell', { path }),
     pickImageAsset: (assetsDir = null) =>
       invoke<ImageAsset | null>('pick_image_asset', { assetsDir }),

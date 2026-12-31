@@ -254,6 +254,20 @@ pub fn open_in_shell(_path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 将当前文档的 Typst SVG 预览导出到用户指定路径（文件页面「导出图片」）。
+#[tauri::command]
+pub fn export_svg_preview(
+    source: String,
+    target_path: String,
+    assets_dir: Option<String>,
+) -> Result<String, String> {
+    let (doc, diagnostics) = compile_document(source, dir_from_option(assets_dir));
+    let doc = doc.ok_or_else(|| format!("编译失败: {:?}", diagnostics))?;
+    let svg = typst_svg::svg_merged(&doc, Abs::pt(12.0));
+    std::fs::write(&target_path, svg).map_err(|e| format!("写入 SVG 失败: {e}"))?;
+    Ok(target_path)
+}
+
 /// 保留 v0.0.1 冒烟入口以兼容既有调用。
 #[tauri::command]
 pub fn typst_compile_smoke(source: String) -> Result<String, String> {

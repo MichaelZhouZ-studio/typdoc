@@ -5,6 +5,8 @@ import type { EditMode, RibbonTab } from '../components/Ribbon';
 import { FindReplacePanel, InsertTableDialog } from '../components/FindReplacePanel';
 import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
+import { WordIcon } from '../components/FluentIcons';
+import type { BackstageSection } from '../pages/BackstagePage';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
 import type { RevisionMeta } from '../editor/extensions';
@@ -45,6 +47,8 @@ interface EditorPageProps {
   onExportPdf: (content: string) => Promise<void>;
   onBack: () => void;
   onNotify: (message: string) => void;
+  onOpenBackstage: (section: BackstageSection) => void;
+  onStats?: (stats: { pageCount: number; wordCount: number }) => void;
 }
 
 function walkText(node: JSONContent, fn: (text: string, marks: { type: string; attrs?: Record<string, unknown> }[]) => void) {
@@ -74,6 +78,8 @@ export function EditorPage({
   onExportPdf,
   onBack,
   onNotify,
+  onOpenBackstage,
+  onStats,
 }: EditorPageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -125,6 +131,17 @@ export function EditorPage({
   const [showPreview, setShowPreview] = useState(true);
   const [zoom, setZoom] = useState(settings.canvasZoom);
   const [fullscreen, setFullscreen] = useState(false);
+  const toggleNav = useCallback(() => setShowNav((v) => !v), []);
+  const toggleRuler = useCallback(() => setShowRuler((v) => !v), []);
+  const togglePreview = useCallback(() => setShowPreview((v) => {
+    if (!v) setSideTab('preview');
+    return !v;
+  }), []);
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {});
+    else void document.exitFullscreen().catch(() => {});
+    setFullscreen((v) => !v);
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [findOpen, setFindOpen] = useState(false);
   const [findMode, setFindMode] = useState<'find' | 'replace'>('find');
@@ -252,6 +269,10 @@ export function EditorPage({
     editorRef.current?.setEditable(mode !== 'view');
   }, [mode]);
 
+  useEffect(() => {
+    onStats?.({ pageCount, wordCount });
+  }, [pageCount, wordCount, onStats]);
+
   // 标题大纲与字数
   useEffect(() => {
     const json = editorRef.current?.getJSON();
@@ -297,6 +318,28 @@ export function EditorPage({
       onNotify(`保存失败：${String(e)}`);
     }
   }, [currentSource, sidecar, onSave, onNotify]);
+
+  // 标题栏快速访问工具栏：保存 / 撤销 / 重做 / 查找 / 打印
+  useEffect(() => {
+    const onQuick = (event: Event) => {
+      const kind = (event as CustomEvent<string>).detail;
+      switch (kind) {
+        case 'save': void doSave(); break;
+        case 'undo': editorRef.current?.chain().focus().undo().run(); break;
+        case 'redo': editorRef.current?.chain().focus().redo().run(); break;
+        case 'find': setFindMode('find'); setFindOpen(true); break;
+        case 'print': setPrintOpen(true); break;
+        case 'saveas': void onSaveAs('typz', currentSource(), sidecar()); break;
+        case 'exportpdf': void onExportPdf(currentSource()); break;
+        default: break;
+      }
+    };
+    const kinds = ['save', 'undo', 'redo', 'find', 'print', 'saveas', 'exportpdf'];
+    for (const kind of kinds) window.addEventListener(`typdoc-quick-${kind}`, onQuick);
+    return () => {
+      for (const kind of kinds) window.removeEventListener(`typdoc-quick-${kind}`, onQuick);
+    };
+  }, [doSave, currentSource, sidecar, onSaveAs, onExportPdf]);
 
   // 自动保存框架：按选项间隔触发
   useEffect(() => {
@@ -595,19 +638,10 @@ export function EditorPage({
         showRuler={showRuler}
         showPreview={showPreview}
         zoom={zoom}
-        onToggleNav={() => setShowNav((v) => !v)}
-        onToggleRuler={() => setShowRuler((v) => !v)}
-        onTogglePreview={() => {
-          setShowPreview((v) => {
-            if (!v) setSideTab('preview');
-            return !v;
-          });
-        }}
-        onToggleFullscreen={() => {
-          if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {});
-          else void document.exitFullscreen().catch(() => {});
-          setFullscreen((v) => !v);
-        }}
+        onToggleNav={toggleNav}
+        onToggleRuler={toggleRuler}
+        onTogglePreview={togglePreview}
+        onToggleFullscreen={toggleFullscreen}
         onZoomChange={setZoom}
         onAddComment={addComment}
         onInsertImage={async () => {
@@ -647,6 +681,8 @@ export function EditorPage({
         onSave={() => void doSave()}
         onSaveAs={(format) => void onSaveAs(format, currentSource(), sidecar())}
         onBack={onBack}
+        onOpenBackstage={onOpenBackstage}
+        onNotify={onNotify}
       />
 
       {mode === 'review' && (
@@ -674,6 +710,7 @@ export function EditorPage({
             searchResults={searchResults}
             onJumpText={jumpToText}
             onJumpPage={(p) => onNotify(`页面定位：第 ${p} 页（共 ${pageCount} 页）`)}
+            onClose={() => setShowNav(false)}
           />
         )}
 
@@ -698,28 +735,50 @@ export function EditorPage({
             </div>
           </div>
           {settings.showStatusBar && (
-            <div className="editor-statusbar">
-              <span>第 1 页 / 共 {pageCount} 页</span>
-              <span>{wordCount} 字</span>
-              <span>{selection.style}</span>
-              <span>{selection.font === '混合' ? '字体：混合' : `字体：${selection.font}`}</span>
-              <span>字号：{selection.sizeLabel}</span>
-              <span>
-                {[
-                  selection.bold ? '加粗' : '',
-                  selection.italic ? '斜体' : '',
-                  selection.underline ? '下划线' : '',
-                  selection.strike ? '删除线' : '',
-                ].filter(Boolean).join(' / ') || '常规'}
-              </span>
-              <span>{mode === 'edit' ? '编辑' : mode === 'review' ? '审阅（修订）' : '只读查看'}</span>
-              {mode === 'review' && (
-                <span>未决修订 {suggestions.filter((s) => s.status === 'pending').length} 条</span>
-              )}
-              <span className="status-spacer" />
-              <span>缩放 {zoom}%</span>
-              <span>{saveStatus}</span>
-              <span>{fullscreen ? '全屏' : ''}</span>
+            <div className="editor-statusbar w-statusbar">
+              <div className="w-status-left">
+                <span title={`第 1 页，共 ${pageCount} 页`}>{wordCount} 个字</span>
+                <span className="w-status-check" title="拼写与语法检查">
+                  <WordIcon name="check" size={13} />
+                </span>
+                <span title={`${selection.font} / ${selection.sizeLabel} / ${selection.style} / ${saveStatus}`}>
+                  简体中文(中国大陆)
+                </span>
+                <span className="w-status-detail" title="当前选区与保存状态">
+                  {selection.font === '混合' ? '字体：混合' : selection.font} · {selection.sizeLabel} · {mode === 'edit' ? '编辑' : mode === 'review' ? '审阅（修订）' : '只读查看'} · {saveStatus}
+                </span>
+              </div>
+              <div className="w-status-right">
+                <button type="button" className="w-status-btn" onClick={toggleFullscreen} title={fullscreen ? '退出专注模式' : '专注模式'}>
+                  <WordIcon name="focus" size={13} /> 专注
+                </button>
+                <button type="button" className={`w-status-icon${showPreview ? ' active' : ''}`} title="阅读视图 / 实时预览" onClick={togglePreview}>
+                  <WordIcon name="readingMode" size={14} />
+                </button>
+                <button type="button" className="w-status-icon active" title="打印布局" onClick={() => setPrintOpen(true)}>
+                  <WordIcon name="printLayout" size={14} />
+                </button>
+                <button type="button" className="w-status-icon active" title="Web 布局" onClick={toggleNav}>
+                  <WordIcon name="eye" size={14} />
+                </button>
+                <button type="button" className="w-status-icon" title="缩小" onClick={() => setZoom(Math.max(50, zoom - 10))}>
+                  <WordIcon name="zoomOut" size={12} />
+                </button>
+                <input
+                  className="w-zoom-slider"
+                  type="range"
+                  min={50}
+                  max={200}
+                  step={10}
+                  value={zoom}
+                  aria-label="缩放"
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                />
+                <button type="button" className="w-status-icon" title="放大" onClick={() => setZoom(Math.min(200, zoom + 10))}>
+                  <WordIcon name="zoomIn" size={12} />
+                </button>
+                <span className="w-zoom-value">{zoom}%</span>
+              </div>
             </div>
           )}
         </div>

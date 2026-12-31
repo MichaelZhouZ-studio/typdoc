@@ -1,4 +1,5 @@
 import type { DiffLine } from '../editor/textDiff';
+import { WordIcon } from './FluentIcons';
 import type { CommentItem, SnapshotInfo, SuggestionItem } from '../services/types';
 import { formatDateTime } from '../services/defaults';
 
@@ -20,6 +21,7 @@ interface NavPanelProps {
   searchResults: string[];
   onJumpText: (text: string) => void;
   onJumpPage: (page: number) => void;
+  onClose?: () => void;
 }
 
 export function NavigationPanel({
@@ -32,9 +34,30 @@ export function NavigationPanel({
   searchResults,
   onJumpText,
   onJumpPage,
+  onClose,
 }: NavPanelProps) {
   return (
     <aside className="nav-panel" aria-label="导航面板">
+      <div className="w-nav-header">
+        <strong>导航</strong>
+        <div className="w-nav-header-actions">
+          <button type="button" title="收起导航" onClick={onClose}><WordIcon name="chevronDown" size={14} /></button>
+          <button type="button" title="关闭导航" onClick={onClose}><WordIcon name="close" size={14} /></button>
+        </div>
+      </div>
+      <div className="w-nav-search">
+        <input
+          type="search"
+          value={searchQuery}
+          placeholder="在文档中搜索"
+          aria-label="在文档中搜索"
+          onChange={(e) => {
+            onSearchChange(e.target.value);
+            if (e.target.value.trim()) onTabChange('results');
+          }}
+        />
+        <WordIcon name="search" size={14} />
+      </div>
       <div className="nav-panel-tabs">
         <button type="button" className={tab === 'headings' ? 'active' : ''} onClick={() => onTabChange('headings')}>标题</button>
         <button type="button" className={tab === 'pages' ? 'active' : ''} onClick={() => onTabChange('pages')}>页面</button>
@@ -43,7 +66,11 @@ export function NavigationPanel({
       <div className="nav-panel-list">
         {tab === 'headings' &&
           (headings.length === 0 ? (
-            <div className="empty-state" style={{ padding: 14 }}>暂无标题</div>
+            <div className="w-nav-outline-empty">
+              <p>创建文档的交互式大纲。</p>
+              <p>它是跟踪具体位置或快速移动内容的极好方式。</p>
+              <p>若要开始，请转到“开始”选项卡，并向文档中的标题应用标题样式。</p>
+            </div>
           ) : (
             headings.map((h, idx) => (
               <button
@@ -65,18 +92,10 @@ export function NavigationPanel({
           ))}
         {tab === 'results' && (
           <>
-            <div style={{ padding: '6px 8px' }}>
-              <input
-                type="search"
-                value={searchQuery}
-                placeholder="在文档中查找"
-                onChange={(e) => onSearchChange(e.target.value)}
-              />
-            </div>
             {searchQuery.trim() === '' ? (
-              <div className="empty-state" style={{ padding: 14 }}>输入关键词查找</div>
+              <div className="w-nav-outline-empty">在上方输入关键词以查找文档内容。</div>
             ) : searchResults.length === 0 ? (
-              <div className="empty-state" style={{ padding: 14 }}>无匹配结果</div>
+              <div className="w-nav-outline-empty">无匹配结果</div>
             ) : (
               searchResults.map((r, idx) => (
                 <button key={idx} type="button" className="nav-item-row" onClick={() => onJumpText(r)}>

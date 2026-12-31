@@ -135,6 +135,7 @@ export interface TypDocBridge {
   pickSavePath(defaultName: string, extension: string): Promise<string | null>;
   compilePreview(source: string, assetsDir?: string | null): Promise<CompileResult>;
   exportPdf(source: string, targetPath: string, assetsDir?: string | null): Promise<{ path: string; bytes: number }>;
+  exportSvgPreview(source: string, targetPath: string, assetsDir?: string | null): Promise<string>;
   openInShell(path: string): Promise<void>;
   pickImageAsset(assetsDir?: string | null): Promise<ImageAsset | null>;
   /** 重开文档后按 relPath 还原图片 data URL；找不到时返回 null。 */
