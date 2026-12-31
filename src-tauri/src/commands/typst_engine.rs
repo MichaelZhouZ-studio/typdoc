@@ -240,12 +240,15 @@ pub struct PageRender {
     pub height_pt: f64,
 }
 
-/// 单行度量（v0.1.8 测量驱动布局）：页面坐标系（pt，自页面顶部向下）中的文字基线 y 与字号。
+/// 单行度量（v0.1.8 测量驱动布局；v0.1.9 增加行首 x）：页面坐标系（pt，自页面左上角）中的
+/// 文字基线 y、字号与该行最左文字 x（供标题字号层级 / 列表缩进 / 表格口径测量）。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BaselineMetric {
     pub baseline_pt: f64,
     pub size_pt: f64,
+    #[serde(default)]
+    pub x_pt: f64,
 }
 
 /// 第 1 页的版面度量（v0.1.8）：供前端反向校准编辑态 CSS 变量，不引入任何渲染层。
@@ -279,9 +282,9 @@ fn apply_point(t: Transform, p: Point) -> Point {
     )
 }
 
-/// 递归收集页面 frame 内的文字基线（pt）与字号（pt）。
+/// 递归收集页面 frame 内的文字基线（pt）、字号（pt）与行首 x（pt）。
 /// Typst 的 TextItem 位置即基线原点；嵌套 Group 通过其 transform 换算到页面坐标。
-fn collect_baselines(frame: &Frame, transform: Transform, out: &mut Vec<(f64, f64)>) {
+fn collect_baselines(frame: &Frame, transform: Transform, out: &mut Vec<(f64, f64, f64)>) {
     for (pos, item) in frame.items() {
         let item_transform = transform.pre_concat(Transform::translate(pos.x, pos.y));
         match item {
@@ -289,7 +292,7 @@ fn collect_baselines(frame: &Frame, transform: Transform, out: &mut Vec<(f64, f6
                 let content = text.text.trim();
                 if !content.is_empty() {
                     let p = apply_point(item_transform, Point::zero());
-                    out.push((p.y.to_pt(), text.size.to_pt()));
+                    out.push((p.y.to_pt(), text.size.to_pt(), p.x.to_pt()));
                 }
             }
             FrameItem::Group(group) => {
@@ -306,20 +309,25 @@ fn collect_baselines(frame: &Frame, transform: Transform, out: &mut Vec<(f64, f6
     }
 }
 
-/// 提取第 1 页度量：同一基线上的多个 text run（混排/加粗）合并为一行，字号取该行最大值。
+/// 提取第 1 页度量：同一基线上的多个 text run（混排/加粗）合并为一行，字号取该行最大值，x 取最左值。
 fn extract_page_metrics(frame: &Frame) -> PageMetrics {
-    let mut raw: Vec<(f64, f64)> = Vec::new();
+    let mut raw: Vec<(f64, f64, f64)> = Vec::new();
     collect_baselines(frame, Transform::identity(), &mut raw);
     raw.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut merged: Vec<BaselineMetric> = Vec::new();
-    for (y, size) in raw {
+    for (y, size, x) in raw {
         if let Some(last) = merged.last_mut() {
             if (last.baseline_pt - y).abs() <= 1.0 {
                 last.size_pt = last.size_pt.max(size);
+                last.x_pt = last.x_pt.min(x);
                 continue;
             }
         }
-        merged.push(BaselineMetric { baseline_pt: (y * 1000.0).round() / 1000.0, size_pt: (size * 100.0).round() / 100.0 });
+        merged.push(BaselineMetric {
+            baseline_pt: (y * 1000.0).round() / 1000.0,
+            size_pt: (size * 100.0).round() / 100.0,
+            x_pt: (x * 1000.0).round() / 1000.0,
+        });
     }
     PageMetrics {
         width_pt: (frame.width().to_pt() * 100.0).round() / 100.0,

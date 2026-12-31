@@ -207,6 +207,10 @@ export interface LayoutMetrics {
   fontSizesPt: number[];
   /** 各字号对应的行高（pt）：有同字号连续行实测值则用实测，否则按正文字号比例推导。 */
   sizeLineHeights: { sizePt: number; lineHeightPt: number }[];
+  /** v0.1.9：标题字号层级（从大到小 = h1/h2/h3，最多 3 级），行高与段前/段后近似值。 */
+  headingSizes: { sizePt: number; lineHeightPt: number; abovePt: number; belowPt: number }[];
+  /** v0.1.9：列表项间距（pt）——相邻列表行基线差的中位数；无法测量时为 0。 */
+  listItemGapPt: number;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -265,10 +269,6 @@ export function extractLayoutMetrics(
   const small = lineGapsPt.filter((g) => g <= minGap + 1.0);
   const lineHeightPt = round2(medianOf(small));
   if (!(lineHeightPt > 0)) return null;
-  const extra = lineGapsPt.filter((g) => g > lineHeightPt + 1.5).map((g) => g - lineHeightPt);
-  const paraAfterPt = extra.length > 0 ? round2(Math.max(0, medianOf(extra))) : 0;
-  const availHeightPt = Math.max(0, heightPt - margins.topPt - margins.bottomPt);
-  const capacity = Math.max(1, Math.floor(availHeightPt / lineHeightPt));
   const counts = new Map<number, number>();
   for (const m of merged) counts.set(m.sizePt, (counts.get(m.sizePt) ?? 0) + 1);
   let bodySizePt = 10.5;
@@ -279,6 +279,20 @@ export function extractLayoutMetrics(
       bodySizePt = size;
     }
   }
+  // 段后距：只统计「正文-正文」行间隙，避免标题行距/列表紧排间隙污染中位数
+  const extra: number[] = [];
+  for (let i = 1; i < merged.length; i += 1) {
+    if (
+      Math.abs(merged[i].sizePt - bodySizePt) < 0.05 &&
+      Math.abs(merged[i - 1].sizePt - bodySizePt) < 0.05 &&
+      lineGapsPt[i - 1] > lineHeightPt + 1.5
+    ) {
+      extra.push(lineGapsPt[i - 1] - lineHeightPt);
+    }
+  }
+  const paraAfterPt = extra.length > 0 ? round2(Math.max(0, medianOf(extra))) : 0;
+  const availHeightPt = Math.max(0, heightPt - margins.topPt - margins.bottomPt);
+  const capacity = Math.max(1, Math.floor(availHeightPt / lineHeightPt));
   const fontSizesPt = [...counts.keys()].sort((a, b) => a - b).map(round2);
   const sizeLineHeights = fontSizesPt.map((sizePt) => {
     if (Math.abs(sizePt - bodySizePt) < 0.05) return { sizePt, lineHeightPt };
@@ -291,6 +305,44 @@ export function extractLayoutMetrics(
     const measured = same.length > 0 ? round2(medianOf(same)) : round2((sizePt / bodySizePt) * lineHeightPt);
     return { sizePt, lineHeightPt: measured };
   });
+  // v0.1.9 标题层级：大于正文的字号（降序 = h1/h2/h3，最多 3 级）。
+  // 段前/段后 = 相邻基线差 − 两行行高一半的结构项（半行高近似；残差如实进入 measure-layout 校准报告）。
+  const headingSizes: LayoutMetrics['headingSizes'] = [];
+  for (const sizePt of fontSizesPt.filter((s) => s > bodySizePt + 0.1).sort((a, b) => b - a).slice(0, 3)) {
+    const headLh = sizeLineHeights.find((x) => Math.abs(x.sizePt - sizePt) < 0.05)?.lineHeightPt ?? 0;
+    const gapsAbove: number[] = [];
+    const gapsBelow: number[] = [];
+    for (let i = 0; i < merged.length; i += 1) {
+      if (Math.abs(merged[i].sizePt - sizePt) >= 0.05) continue;
+      if (i > 0 && Math.abs(merged[i - 1].sizePt - bodySizePt) < 0.05) {
+        gapsAbove.push(merged[i].baselinePt - merged[i - 1].baselinePt);
+      }
+      if (i + 1 < merged.length && Math.abs(merged[i + 1].sizePt - bodySizePt) < 0.05) {
+        gapsBelow.push(merged[i + 1].baselinePt - merged[i].baselinePt);
+      }
+    }
+    const structTerm = (lineHeightPt + headLh) / 2;
+    const above = gapsAbove.length > 0 ? round2(Math.max(0, medianOf(gapsAbove) - structTerm)) : 0;
+    const below = gapsBelow.length > 0 ? round2(Math.max(0, medianOf(gapsBelow) - structTerm)) : 0;
+    headingSizes.push({ sizePt: round2(sizePt), lineHeightPt: round2(headLh), abovePt: above, belowPt: below });
+  }
+  // v0.1.9 列表项间距：仅统计「正文-正文」行间隙中不属于段距的部分（Typst 紧列表时为 0，
+  // 松列表时为松排间距；标题行/标题-列表过渡间隙不得混入）。
+  const paraGap = lineHeightPt + paraAfterPt;
+  const itemGaps: number[] = [];
+  for (let i = 1; i < merged.length; i += 1) {
+    const g = lineGapsPt[i - 1];
+    if (
+      Math.abs(merged[i].sizePt - bodySizePt) < 0.05 &&
+      Math.abs(merged[i - 1].sizePt - bodySizePt) < 0.05 &&
+      g > lineHeightPt + 0.5 &&
+      g < lineHeightPt * 3 &&
+      Math.abs(g - paraGap) > 0.6
+    ) {
+      itemGaps.push(g);
+    }
+  }
+  const listItemGapPt = itemGaps.length > 0 ? round2(Math.max(0, medianOf(itemGaps) - lineHeightPt)) : 0;
   return {
     widthPt: round2(widthPt),
     heightPt: round2(heightPt),
@@ -307,6 +359,8 @@ export function extractLayoutMetrics(
     bodySizePt: round2(bodySizePt),
     fontSizesPt,
     sizeLineHeights,
+    headingSizes,
+    listItemGapPt,
   };
 }
 
@@ -314,7 +368,7 @@ export function extractLayoutMetrics(
 export function buildLayoutCssVars(metrics: LayoutMetrics | null | undefined): Record<string, string> {
   if (!metrics || !(metrics.lineHeightPt > 0)) return {};
   const px = (pt: number) => `${round2(ptToPx(pt))}px`;
-  return {
+  const vars: Record<string, string> = {
     '--td-line-height': px(metrics.lineHeightPt),
     '--td-para-before': px(metrics.paraBeforePt),
     '--td-para-after': px(metrics.paraAfterPt),
@@ -327,4 +381,17 @@ export function buildLayoutCssVars(metrics: LayoutMetrics | null | undefined): R
     '--td-page-capacity': String(metrics.capacity),
     '--td-baseline-grid': px(metrics.lineHeightPt),
   };
+  // v0.1.9 标题层级与列表项间距（测量驱动；度量缺失时不输出，CSS 回退旧倍数常量）
+  metrics.headingSizes.forEach((h, i) => {
+    const level = i + 1;
+    if (!(h.sizePt > 0)) return;
+    vars[`--td-h${level}-size`] = px(h.sizePt);
+    if (h.lineHeightPt > 0) vars[`--td-h${level}-line-height`] = px(h.lineHeightPt);
+    vars[`--td-h${level}-above`] = px(h.abovePt);
+    vars[`--td-h${level}-below`] = px(h.belowPt);
+  });
+  if (metrics.listItemGapPt > 0.1) {
+    vars['--td-list-item-gap'] = px(metrics.listItemGapPt);
+  }
+  return vars;
 }

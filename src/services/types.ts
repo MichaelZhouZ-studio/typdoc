@@ -151,6 +151,8 @@ export interface PageRender {
 export interface BaselineMetric {
   baselinePt: number;
   sizePt: number;
+  /** v0.1.9：该行最左文字 x（pt，自页面左边起）；旧版本无此字段。 */
+  xPt?: number;
 }
 
 /** v0.1.8 测量驱动布局：第 1 页版面度量（由 compile_pages 同一次编译产出）。 */

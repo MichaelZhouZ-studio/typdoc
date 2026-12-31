@@ -612,13 +612,47 @@ textarea:focus {
   line-height: 1.35;
 }
 
-.paper .ProseMirror h1 { font-size: 1.8em; }
-.paper .ProseMirror h2 { font-size: 1.45em; }
-.paper .ProseMirror h3 { font-size: 1.2em; }
+/* v0.1.9 测量驱动：标题字号/行高/段前后由真实编译度量注入（无度量时回退旧倍数常量） */
+.paper .ProseMirror h1 {
+  font-size: var(--td-h1-size, 1.8em);
+  line-height: var(--td-h1-line-height, 1.35);
+  margin: var(--td-h1-above, 0.9em) 0 var(--td-h1-below, 0.4em);
+}
+.paper .ProseMirror h2 {
+  font-size: var(--td-h2-size, 1.45em);
+  line-height: var(--td-h2-line-height, 1.35);
+  margin: var(--td-h2-above, 0.9em) 0 var(--td-h2-below, 0.4em);
+}
+.paper .ProseMirror h3 {
+  font-size: var(--td-h3-size, 1.2em);
+  line-height: var(--td-h3-line-height, 1.35);
+  margin: var(--td-h3-above, 0.9em) 0 var(--td-h3-below, 0.4em);
+}
 
 .paper .ProseMirror ul,
 .paper .ProseMirror ol {
   padding-left: 2em;
+}
+
+/* v0.1.9 测量驱动：Typst 列表为紧列表（项间距=行距），列表项内段落不再叠加段后距；
+   列表块与前后正文的间距由 ul/ol 的段距变量承担（CSS 边距折叠与 Typst 块间距语义一致） */
+.paper .ProseMirror li {
+  padding-bottom: 0;
+}
+.paper .ProseMirror li > p {
+  margin: 0;
+}
+.paper .ProseMirror ul,
+.paper .ProseMirror ol {
+  /* v0.1.9 实测：Typst 列表上方块距为 0（紧排），下方为段落间距；
+     列表前间隙由前一块的 margin-bottom 折叠承担（与 Typst 块间距 max 语义一致） */
+  margin: 0 0 var(--td-para-after, 0.5em);
+}
+
+/* v0.1.9 实测：Typst 嵌套列表为紧排（嵌套块与宿主项之间无额外块距） */
+.paper .ProseMirror li > ul,
+.paper .ProseMirror li > ol {
+  margin: 0;
 }
 
 .paper .ProseMirror blockquote {
@@ -1141,16 +1175,19 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .paper .ProseMirror table {
   border-collapse: collapse;
   width: 100%;
-  margin: 10px 0;
+  /* v0.1.9 测量驱动：Typst 表格与前后文本的间距 = 段落间距（块间距折叠取最大值），
+     不再叠加固定 10px 外边距；单元格字号继承正文（Word 表格正文同字号） */
+  margin: var(--td-para-after, 0.5em) 0;
   table-layout: fixed;
 }
 .paper .ProseMirror th,
 .paper .ProseMirror td {
   border: 1px solid var(--border-strong, #9aa5b1);
-  padding: 4px 6px;
+  /* v0.1.9 实测：Typst 表格行内上下留白 ≈ 1.6pt（行差 17.22pt − 行距 14.05pt 平摊），取 2px */
+  padding: 2px 6px;
   min-width: 44px;
   vertical-align: top;
-  font-size: 0.9em;
+  font-size: inherit;
 }
 .paper .ProseMirror th {
   background: var(--surface-alt, #e9eef4);

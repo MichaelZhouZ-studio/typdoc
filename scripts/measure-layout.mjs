@@ -60,7 +60,7 @@ const samples = [
     id: 'headings-lists',
     title: '多级标题+列表',
     typ: `${preamble.join('\n')}\n\n= 一级标题\n\n${paraB}\n\n== 二级标题\n\n- 列表项甲\n- 列表项乙\n  - 嵌套项丙\n\n${paraA}\n`,
-    html: `<h1>一级标题</h1><p>${esc(paraB)}</p><h2>二级标题</h2><ul><li><p>列表项甲</p></li><li><p>列表项乙</p></li><ul><li><p>嵌套项丙</p></li></ul></ul><p>${esc(paraA)}</p>`,
+    html: `<h1>一级标题</h1><p>${esc(paraB)}</p><h2>二级标题</h2><ul><li><p>列表项甲</p></li><li><p>列表项乙</p><ul><li><p>嵌套项丙</p></li></ul></li></ul><p>${esc(paraA)}</p>`,
   },
   {
     id: 'table',
@@ -172,22 +172,30 @@ for (const s of samples) {
   const marginTopPt = layout.marginTopPt;
   const cssLines = measured.lines.map((l) => ({ ...l, baselinePt: Math.round((l.baselinePx * 72 / 96) * 100) / 100 }));
   const cssInBody = cssLines.filter((l) => l.baselinePt >= marginTopPt - 2 && l.baselinePt <= layout.heightPt - layout.marginBottomPt + 6);
-  const n = Math.min(typstLines.length, cssInBody.length);
+  // v0.1.9 表格口径统一：同一基线上的多个单元格文本（每格独立 <p>）合并为一行，
+  // 与 Typst 侧同基线合并规则一致，行数/行位置才可比。
+  const cssMerged = [];
+  for (const l of cssInBody) {
+    const last = cssMerged[cssMerged.length - 1];
+    if (last && Math.abs(last.baselinePt - l.baselinePt) <= 1) continue;
+    cssMerged.push(l);
+  }
+  const n = Math.min(typstLines.length, cssMerged.length);
   const rows = [];
   let maxAbs = 0;
   for (let i = 0; i < n; i += 1) {
-    const diffPt = cssInBody[i].baselinePt - typstLines[i];
+    const diffPt = cssMerged[i].baselinePt - typstLines[i];
     maxAbs = Math.max(maxAbs, Math.abs(diffPt));
-    rows.push({ i: i + 1, tag: cssInBody[i].tag, text: cssInBody[i].text, typst: typstLines[i], css: cssInBody[i].baselinePt, diffPt, diffPx: Math.round(diffPt * 96 / 72 * 100) / 100 });
+    rows.push({ i: i + 1, tag: cssMerged[i].tag, text: cssMerged[i].text, typst: typstLines[i], css: cssMerged[i].baselinePt, diffPt, diffPx: Math.round(diffPt * 96 / 72 * 100) / 100 });
   }
-  const ok = typstLines.length === cssInBody.length && maxAbs * 96 / 72 < 1;
+  const ok = typstLines.length === cssMerged.length && maxAbs * 96 / 72 < 1;
   if (!ok) allOk = false;
   console.log(`\n== [${s.id}] ${s.title} ==`);
-  console.log(`Typst 基线 ${typstLines.length} 条 / CSS 正文区基线 ${cssInBody.length} 条；行距 ${layout.lineHeightPt}pt(${vars['--td-line-height']})，段后 ${layout.paraAfterPt}pt，页容量 ${layout.capacity}`);
+  console.log(`Typst 基线 ${typstLines.length} 条 / CSS 正文区基线 ${cssMerged.length} 条；行距 ${layout.lineHeightPt}pt(${vars['--td-line-height']})，段后 ${layout.paraAfterPt}pt，页容量 ${layout.capacity}`);
   for (const r of rows) {
     console.log(`  #${String(r.i).padStart(2)} ${r.tag.padEnd(3)} ${JSON.stringify(r.text)} Typst=${r.typst.toFixed(2)}pt CSS=${r.css.toFixed(2)}pt Δ=${r.diffPt.toFixed(2)}pt(${r.diffPx.toFixed(2)}px)`);
   }
-  if (typstLines.length !== cssInBody.length) console.log(`  !! 行数不一致：Typst ${typstLines.length} vs CSS ${cssInBody.length}（折行/分页位置不同）`);
+  if (typstLines.length !== cssMerged.length) console.log(`  !! 行数不一致：Typst ${typstLines.length} vs CSS ${cssMerged.length}（折行/分页位置不同）`);
   console.log(`  => 最大偏差 ${ (maxAbs * 96 / 72).toFixed(2) }px ${ok ? 'PASS(<1px)' : 'FAIL(>=1px 或行数不一致)'}`);
 }
 rmSync(tmp, { recursive: true, force: true });
