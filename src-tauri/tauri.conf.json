@@ -35,7 +35,7 @@
       {
         "ext": ["typz", "typ"],
         "name": "TypDoc Document",
-        "description": "TypDoc 文档",
+        "description": "TypDoc document (.typz / .typ)",
         "role": "Editor",
         "mimeType": "application/x-typst"
       }

@@ -2,6 +2,25 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.4 (2026-12-31)
+
+修复阻断缺陷（草稿弹窗/双击直达/审阅右栏/按钮审计），输出架构纠偏与 UI 借鉴文档，清理死代码。基线 `v0.1.3`（`71abc1c`）。
+
+### Added
+- **`docs/architecture-plan.md`**、**`docs/ui-borrowing.md`**、**`docs/button-audit.md`**：当前架构与参考项目差距、向真 WYSIWYG 收敛的分阶段路线、UI 复刻落地项、全部按钮审计表。
+- **双击 `.typz/.typ` 直达编辑页**：Rust 启动参数解析（`startup_file_from_args` → `startup_file*` 状态 → `take_startup_file` 命令）；`tauri.conf.json` `bundle.fileAssociations` 注册 `.typz`/`.typ`；前端启动取路径直接 `openDocument` 进编辑页，失败回首页提示。
+- **草稿治理**：`dismissed` 标记实现「稍后处理」持久忽略（`dismiss_draft` / `dismiss_all_drafts`）；`list_all_drafts` / `delete_all_drafts`；`DraftsDialog` 草稿管理（恢复/单删/清空历史草稿/刷新），入口在 选项 → 保存 → 草稿管理；正常离开草稿（无未保存改动）自动清理草稿目录；恢复草稿清除忽略标记。
+- **审阅单一状态源**：新增 `src/editor/reviewSync.ts` 的 `mergeSuggestions()`；`EditorPage` 每次 `docChanged` 从文档 `typdocSuggestion` 标记实时派生修订列表（修复 TipTap `onTransaction` 读不到追加事务 meta 导致「正文有修订但右栏为空」）；`collectSuggestionRuns` 导出并带 `createdAt`；审阅卡片可点击定位正文；进入审阅模式自动切到「审阅」页签。
+- **测试**：`verify-core.mjs` 22/22（新增 `mergeSuggestions` 增/改/删/保留语义、重复文本锚点漂移场景、快捷键 effect 位置断言、草稿/启动/按钮审计/清理静态约束）；新增 `scripts/verify-dom.mjs` 组件级渲染检查（58 项断言：Ribbon 标签/分组顺序/禁用态、SidePanel 审阅/批注/诊断）；Rust 测试 13/13（新增草稿忽略标记往返、启动参数解析）。
+
+### Fixed
+- **快捷键失效**：v0.1.2 搬运时快捷键 `useEffect` 被嵌入 `deleteComment` 函数体内部，导致全局快捷键只在删除批注时才注册；已移出并加断言防回归。
+- **按钮假实现**：Ribbon 下标/上标/文本效果/字符边框/多级列表/排序/编辑标记/行距/段落边框/更改大小写/无间隔/副标题/共享、开始页「更多模板」「收藏夹」「与我共享」、文件页「从模板新建」「导出」改为禁用 + 「尚未实现」tooltip；底纹 tooltip 说明以突出显示实现；占位标签页移除假动作；不再保留点击只弹提示的按钮。
+- **死代码**：删除 `Sidebar.tsx`（`View` 类型迁入 `WordStartNav.tsx`）及 `global.css` 中 `.sidebar/.brand/.nav-item/.sidebar-footer` 死样式。
+
+### Changed
+- 版本号统一为 `0.1.4`；`package.json` 新增 `verify:dom` 脚本。
+
 ## 0.1.3 (2026-12-31)
 
 参考成熟项目收敛序列化/反解析与状态恢复，新增构建磁盘守卫；回归保留 v0.1.2 全部修复。基线 `v0.1.2`（`8e1b221`）。
