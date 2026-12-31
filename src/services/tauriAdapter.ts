@@ -2,10 +2,13 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   CompileResult,
   DocumentFile,
+  DraftInfo,
   ImageAsset,
   RecentFile,
   Settings,
   ShortcutItem,
+  SnapshotContent,
+  SnapshotInfo,
   TypDocBridge,
 } from './types';
 
@@ -31,5 +34,26 @@ export function createTauriAdapter(): TypDocBridge {
     openInShell: (path) => invoke<void>('open_in_shell', { path }),
     pickImageAsset: (assetsDir = null) =>
       invoke<ImageAsset | null>('pick_image_asset', { assetsDir }),
+    saveDocumentAs: (targetPath, doc) =>
+      invoke<DocumentFile>('save_document_as', { targetPath, doc }),
+    openDraft: (draftId) => invoke<DocumentFile>('open_draft', { draftId }),
+    deleteDraft: (draftId) => invoke<void>('delete_draft', { draftId }),
+    listRecoverableDrafts: () => invoke<DraftInfo[]>('list_recoverable_drafts'),
+    confirmClose: () => invoke<void>('confirm_close'),
+    createSnapshot: (docKey, source, sidecar = null, assetsDir = null) =>
+      invoke<SnapshotInfo | null>('create_snapshot', { docKey, source, sidecar, assetsDir }),
+    listSnapshots: (docKey) => invoke<SnapshotInfo[]>('list_snapshots', { docKey }),
+    readSnapshot: (docKey, id) => invoke<SnapshotContent>('read_snapshot', { docKey, id }),
+    restoreSnapshot: (docKey, id, currentSource, currentSidecar = null, assetsDir = null) =>
+      invoke<SnapshotContent>('restore_snapshot', {
+        docKey,
+        id,
+        currentSource,
+        currentSidecar,
+        assetsDir,
+      }),
+    cleanupSnapshots: (docKey = null) => invoke<number>('cleanup_snapshots', { docKey }),
+    preparePrintPdf: (source, assetsDir = null) =>
+      invoke<string>('prepare_print_pdf', { source, assetsDir }),
   };
 }

@@ -19,6 +19,7 @@ interface SettingsPageProps {
   onChange: (patch: Partial<Settings>) => void;
   onApplyToCurrent: (draft: Settings) => void;
   onClearRecent: () => void;
+  onCleanupSnapshots: () => void;
   onShowShortcuts: () => void;
   onShowNotice: () => void;
   onClose: () => void;
@@ -71,6 +72,7 @@ export function SettingsPage({
   onChange,
   onApplyToCurrent,
   onClearRecent,
+  onCleanupSnapshots,
   onShowShortcuts,
   onShowNotice,
   onClose,
@@ -256,6 +258,26 @@ export function SettingsPage({
                 />
               </Field>
               <Toggle label={zhCN.settings.openPdfAfterExport} checked={draft.openPdfAfterExport} onToggle={(v) => set('openPdfAfterExport', v)} />
+              <Toggle
+                label="每次保存自动生成明文本地快照"
+                checked={draft.autoSnapshot}
+                onToggle={(v) => set('autoSnapshot', v)}
+              />
+              <Field label="快照保留上限" hint="按文档保存；上限默认 20，避免无限增长">
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={draft.snapshotLimit}
+                  disabled={!draft.autoSnapshot}
+                  onChange={(e) => set('snapshotLimit', Number(e.target.value) || 20)}
+                />
+              </Field>
+              <Field label="本地快照清理">
+                <button type="button" className="btn" onClick={onCleanupSnapshots}>
+                  清理全部旧快照
+                </button>
+              </Field>
               <Field label="最近文件记录">
                 <button type="button" className="btn" onClick={onClearRecent}>
                   {zhCN.settings.clearRecent}

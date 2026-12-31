@@ -7,8 +7,9 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::commands::drafts::{commit_document_as, create_draft, save_draft};
 use crate::commands::settings::{
-    config_dir, default_typst_source, now_iso, read_settings, record_recent,
+    config_dir, now_iso, read_settings, record_recent,
 };
 use crate::models::{DocumentFile, Settings};
 use crate::state::AppState;
@@ -41,7 +42,7 @@ fn doc_name(path: &Path) -> String {
         .unwrap_or_else(|| "未命名文档".into())
 }
 
-fn work_dir_for(path: &Path, settings: &Settings) -> PathBuf {
+pub(crate) fn work_dir_for(path: &Path, settings: &Settings) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     path.to_string_lossy().hash(&mut hasher);
     let suffix = format!("{:016x}", hasher.finish());
@@ -54,7 +55,7 @@ fn work_dir_for(path: &Path, settings: &Settings) -> PathBuf {
 }
 
 /// 解压 .typz 到临时目录；enclosed_name() 可防止 zip-slip 路径穿越。
-fn extract_typz(archive_path: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_typz(archive_path: &Path, dest: &Path) -> Result<(), String> {
     if dest.exists() {
         fs::remove_dir_all(dest).map_err(|e| format!("清理临时目录失败: {e}"))?;
     }
@@ -81,7 +82,7 @@ fn extract_typz(archive_path: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_typz_skeleton(dir: &Path) -> Result<(), String> {
+pub(crate) fn ensure_typz_skeleton(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir.join("assets")).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
     let manifest = dir.join("typst.toml");
     if !manifest.exists() {
@@ -117,7 +118,7 @@ fn collect_files(base: &Path, current: &Path, out: &mut Vec<(PathBuf, String)>) 
 }
 
 /// 从临时目录重新打包为 .typz，保留 typst.toml、main.typ、assets/ 与 sidecar 预留文件。
-fn pack_typz(dir: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn pack_typz(dir: &Path, target: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, &mut files)?;
     if let Some(parent) = target.parent() {
@@ -187,6 +188,7 @@ fn open_document_at(
         modified_at: now_iso(),
         sidecar,
         assets_dir,
+        is_draft: false,
     })
 }
 
@@ -195,6 +197,9 @@ fn save_document_at(
     state: &State<'_, AppState>,
     doc: DocumentFile,
 ) -> Result<DocumentFile, String> {
+    if doc.is_draft {
+        return save_draft(app, state, &doc);
+    }
     let path = PathBuf::from(&doc.path);
     let format = detect_format(&path)?;
     let settings = read_settings(app)?;
@@ -245,41 +250,20 @@ fn save_document_at(
     Ok(updated)
 }
 
+/// 新建空白文档：默认格式为 .typz，且先写入应用缓存目录的暂存草稿，不直接落用户目录。
 #[tauri::command]
 pub fn create_blank_document(app: AppHandle) -> Result<DocumentFile, String> {
     let settings = read_settings(&app)?;
-    let dir = documents_dir(&app)?;
-    let recent = crate::commands::settings::list_recent_files(app.clone()).unwrap_or_default();
-    let mut index = 0usize;
-    let name = loop {
-        let candidate = if index == 0 {
-            "未命名文档.typ".to_string()
-        } else {
-            format!("未命名文档 {index}.typ")
-        };
-        let path = dir.join(&candidate);
-        if !path.exists() && !recent.iter().any(|r| r.name == candidate) {
-            break candidate;
-        }
-        index += 1;
-        if index > 1000 {
-            return Err("无法分配新文档文件名".into());
-        }
-    };
-    let title = name.trim_end_matches(".typ").to_string();
-    let path = dir.join(&name);
-    let content = default_typst_source(&title, &settings);
-    fs::write(&path, &content).map_err(|e| format!("新建文档失败: {e}"))?;
-    let doc = DocumentFile {
-        name,
-        path: path.to_string_lossy().into_owned(),
-        format: "typ".into(),
-        content,
-        modified_at: now_iso(),
-        sidecar: None,
-        assets_dir: path.parent().map(|p| p.to_string_lossy().into_owned()),
-    };
-    record_recent(&app, &doc)?;
+    let doc = create_draft(&app, &settings)?;
+    let key = doc.path.clone();
+    let dir = PathBuf::from(doc.assets_dir.clone().unwrap_or_default());
+    if dir.exists() {
+        app.state::<AppState>()
+            .typz_work_dirs
+            .lock()
+            .map_err(|_| "内部状态锁失败".to_string())?
+            .insert(key, dir);
+    }
     Ok(doc)
 }
 
@@ -321,6 +305,17 @@ pub fn save_document(
     save_document_at(&app, &state, doc)
 }
 
+/// Word 式另存为 / 草稿首次保存：目标格式 .typz（默认）或 .typ；成功后清理暂存草稿。
+#[tauri::command]
+pub fn save_document_as(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target_path: String,
+    doc: DocumentFile,
+) -> Result<DocumentFile, String> {
+    commit_document_as(&app, &state, Path::new(&target_path), &doc)
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageAsset {
@@ -328,18 +323,32 @@ pub struct ImageAsset {
     pub data_url: String,
 }
 
-/// 原生保存对话框：用于另存为 .typ / .typz / .pdf。
+/// 原生保存对话框：默认 .typz 过滤器并同时允许另存 .typ；PDF 导出用 pdf 过滤器。
 #[tauri::command(async)]
 pub fn pick_save_path(
     app: AppHandle,
     default_name: String,
     extension: String,
 ) -> Result<Option<String>, String> {
+    let ext = extension.to_ascii_lowercase();
     let dialog = app
         .dialog()
         .file()
-        .set_file_name(default_name)
-        .add_filter(&extension.to_uppercase(), &[extension.as_str()]);
+        .set_file_name(default_name);
+    let dialog = if let Ok(dir) = documents_dir(&app) {
+        dialog.set_directory(dir)
+    } else {
+        dialog
+    };
+    let dialog = match ext.as_str() {
+        "typz" => dialog
+            .add_filter("TypDoc 文档 (*.typz)", &["typz"])
+            .add_filter("Typst 纯文本 (*.typ)", &["typ"]),
+        "typ" => dialog
+            .add_filter("Typst 纯文本 (*.typ)", &["typ"])
+            .add_filter("TypDoc 文档 (*.typz)", &["typz"]),
+        _ => dialog.add_filter(&ext.to_uppercase(), &[ext.as_str()]),
+    };
     let picked = dialog.blocking_save_file();
     Ok(picked
         .and_then(|p| p.into_path().ok())

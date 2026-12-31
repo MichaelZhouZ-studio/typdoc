@@ -22,6 +22,8 @@ export interface Settings {
   /** 留空表示使用系统临时目录。 */
   typzTempDir: string;
   openPdfAfterExport: boolean;
+  autoSnapshot: boolean;
+  snapshotLimit: number;
 }
 
 export interface RecentFile {
@@ -66,6 +68,35 @@ export interface DocumentFile {
   modifiedAt: string;
   sidecar?: SidecarData | null;
   assetsDir?: string | null;
+  /** 暂存草稿：不进入最近文件；关闭窗口时询问保存 / 不保存 / 取消。 */
+  isDraft?: boolean;
+}
+
+export interface DraftInfo {
+  id: string;
+  title: string;
+  modifiedAt: string;
+  path: string;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  createdAt: string;
+  bytes: number;
+  hasSidecar: boolean;
+}
+
+export interface SnapshotContent {
+  mainTyp: string;
+  stateJson: string | null;
+}
+
+/** EditorPage 向 App 注册的关闭/恢复钩子，供 Word 式保存询问与快照还原使用。 */
+export interface EditorGuard {
+  isDirty: () => boolean;
+  getState: () => { content: string; sidecar: SidecarData | null };
+  discard: () => void;
+  loadContent: (content: string, sidecar: SidecarData | null) => void;
 }
 
 export interface ShortcutItem {
@@ -106,4 +137,32 @@ export interface TypDocBridge {
   exportPdf(source: string, targetPath: string, assetsDir?: string | null): Promise<{ path: string; bytes: number }>;
   openInShell(path: string): Promise<void>;
   pickImageAsset(assetsDir?: string | null): Promise<ImageAsset | null>;
+  /** 另存为 / 将暂存草稿转为正式文件；规范目标后缀为 .typz 或 .typ。 */
+  saveDocumentAs(targetPath: string, doc: DocumentFile): Promise<DocumentFile>;
+  /** 恢复异常退出留下的暂存草稿。 */
+  openDraft(draftId: string): Promise<DocumentFile>;
+  /** 删除暂存草稿目录（关闭时「不保存」）。 */
+  deleteDraft(draftId: string): Promise<void>;
+  /** 应用异常退出后残留的暂存草稿，用于启动恢复提示。 */
+  listRecoverableDrafts(): Promise<DraftInfo[]>;
+  /** 清空关闭确认标记并允许窗口真正退出。 */
+  confirmClose(): Promise<void>;
+  createSnapshot(
+    docKey: string,
+    source: string,
+    sidecar: SidecarData | null,
+    assetsDir?: string | null,
+  ): Promise<SnapshotInfo | null>;
+  listSnapshots(docKey: string): Promise<SnapshotInfo[]>;
+  readSnapshot(docKey: string, id: string): Promise<SnapshotContent>;
+  restoreSnapshot(
+    docKey: string,
+    id: string,
+    currentSource: string,
+    currentSidecar: SidecarData | null,
+    assetsDir?: string | null,
+  ): Promise<SnapshotContent>;
+  cleanupSnapshots(docKey?: string | null): Promise<number>;
+  /** 基于 Typst PDF 导出生成系统打印用的 PDF 路径。 */
+  preparePrintPdf(source: string, assetsDir?: string | null): Promise<string>;
 }

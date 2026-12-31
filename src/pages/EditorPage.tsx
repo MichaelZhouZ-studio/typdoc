@@ -17,13 +17,14 @@ import {
 } from '../editor/typstModel';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
-import type { CommentItem, DocumentFile, Settings, SidecarData, SuggestionItem } from '../services/types';
+import type { CommentItem, DocumentFile, EditorGuard, Settings, SidecarData, SuggestionItem } from '../services/types';
 
 interface EditorPageProps {
   doc: DocumentFile;
   settings: Settings;
   settingsVersion: number;
   fonts: string[];
+  onRegisterGuard: (guard: EditorGuard | null) => void;
   onSave: (content: string, sidecar: SidecarData | null) => Promise<void>;
   onSaveAs: (format: 'typ' | 'typz', content: string, sidecar: SidecarData | null) => Promise<void>;
   onExportPdf: (content: string) => Promise<void>;
@@ -52,6 +53,7 @@ export function EditorPage({
   settings,
   settingsVersion,
   fonts,
+  onRegisterGuard,
   onSave,
   onSaveAs,
   onExportPdf,
@@ -121,6 +123,31 @@ export function EditorPage({
     const json = editorRef.current?.getJSON();
     return json ? serializeModelToTypst(preamble, json) : doc.content;
   }, [preamble, doc.content]);
+
+  // 向 App 注册关闭询问 / 快照还原钩子
+  useEffect(() => {
+    onRegisterGuard({
+      isDirty: () => dirty,
+      getState: () => ({ content: currentSource(), sidecar: sidecar() }),
+      discard: () => {
+        setDirty(false);
+        setSaveStatus('已保存');
+      },
+      loadContent: (content, nextSidecar) => {
+        const parsed = parseTypstToModel(content);
+        setPreamble(parsed.preamble.length > 0 ? parsed.preamble : preambleFromSettings(settings, docTitle));
+        setComments(nextSidecar?.comments ?? []);
+        setSuggestions(nextSidecar?.suggestions ?? []);
+        editorRef.current?.commands.setContent(parsed.doc);
+        setDirty(true);
+        setSaveStatus('未保存');
+        setEditorTick((n) => n + 1);
+        onNotify('已还原到所选快照，请确认后保存');
+      },
+    });
+    return () => onRegisterGuard(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, currentSource, sidecar, onRegisterGuard, settings, docTitle, onNotify]);
 
   // 创建真实 TipTap 编辑器
   useEffect(() => {

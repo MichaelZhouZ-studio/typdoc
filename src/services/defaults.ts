@@ -1,6 +1,6 @@
 import type { Settings } from './types';
 
-export const APP_VERSION = '0.0.3';
+export const APP_VERSION = '0.0.4';
 export const APP_AUTHOR = 'Zhou Michael';
 export const LICENSE_NAME = 'BSL 1.1 + 保留署名条款';
 export const SETTINGS_STORAGE_KEY = 'typdoc.settings.v1';
@@ -52,6 +52,8 @@ export const DEFAULT_SETTINGS: Settings = {
   recentFilesLimit: 10,
   typzTempDir: '',
   openPdfAfterExport: false,
+  autoSnapshot: true,
+  snapshotLimit: 20,
 };
 
 export function formatZihaoLabel(arg: number): string {

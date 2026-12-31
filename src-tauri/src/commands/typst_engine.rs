@@ -220,6 +220,24 @@ pub fn export_pdf(
     })
 }
 
+/// 打印预览的「系统打印」入口：基于真实 Typst PDF 导出到应用缓存目录，交给系统 PDF 查看器打印。
+#[tauri::command]
+pub fn prepare_print_pdf(
+    app: tauri::AppHandle,
+    source: String,
+    assets_dir: Option<String>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = match app.path().app_cache_dir() {
+        Ok(p) => p.join("print"),
+        Err(_) => crate::commands::settings::config_dir(&app)?.join("print"),
+    };
+    fs::create_dir_all(&dir).map_err(|e| format!("创建打印缓存目录失败: {e}"))?;
+    let target = dir.join("typdoc-print.pdf");
+    export_pdf(source, target.to_string_lossy().into_owned(), assets_dir)?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub fn open_in_shell(path: String) -> Result<(), String> {

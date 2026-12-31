@@ -202,5 +202,61 @@ export function createMockAdapter(): TypDocBridge {
     async pickImageAsset(): Promise<ImageAsset | null> {
       return null;
     },
+
+    async saveDocumentAs(targetPath: string, doc: DocumentFile): Promise<DocumentFile> {
+      const settings = readJson<Settings>(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+      const updated: DocumentFile = {
+        ...doc,
+        name: targetPath.split(/[\\/]/).pop() ?? targetPath,
+        path: targetPath,
+        format: targetPath.toLowerCase().endsWith('.typ') ? 'typ' : 'typz',
+        isDraft: false,
+        modifiedAt: now(),
+      };
+      const docs = readArray<DocumentFile>(DOCS_KEY).filter((d) => d.path !== updated.path);
+      writeJson(DOCS_KEY, [...docs, updated]);
+      writeJson(RECENT_KEY, upsertRecent(readArray<RecentFile>(RECENT_KEY), updated, settings.recentFilesLimit));
+      return updated;
+    },
+
+    async openDraft(): Promise<DocumentFile> {
+      throw new Error('浏览器开发态没有真实草稿目录');
+    },
+
+    async deleteDraft(): Promise<void> {
+      // 浏览器 mock 无真实草稿目录。
+    },
+
+    async listRecoverableDrafts() {
+      return [];
+    },
+
+    async confirmClose(): Promise<void> {
+      // 浏览器态无需窗口关闭许可。
+    },
+
+    async createSnapshot() {
+      return { id: 'mock', createdAt: now(), bytes: 0, hasSidecar: false };
+    },
+
+    async listSnapshots() {
+      return [];
+    },
+
+    async readSnapshot() {
+      return { mainTyp: '', stateJson: null };
+    },
+
+    async restoreSnapshot() {
+      return { mainTyp: '', stateJson: null };
+    },
+
+    async cleanupSnapshots() {
+      return 0;
+    },
+
+    async preparePrintPdf(): Promise<string> {
+      throw new Error('打印 PDF 需要 Tauri 桌面版（真实 Typst 编译器）');
+    },
   };
 }

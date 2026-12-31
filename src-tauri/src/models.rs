@@ -25,6 +25,20 @@ pub struct Settings {
     pub recent_files_limit: usize,
     pub typz_temp_dir: String,
     pub open_pdf_after_export: bool,
+    /// 每次保存/自动保存是否生成明文本地快照。
+    #[serde(default = "default_true")]
+    pub auto_snapshot: bool,
+    /// 每个文档保留的快照上限（默认 20，防止无限增长）。
+    #[serde(default = "default_snapshot_limit")]
+    pub snapshot_limit: usize,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_snapshot_limit() -> usize {
+    20
 }
 
 impl Default for Settings {
@@ -47,6 +61,8 @@ impl Default for Settings {
             recent_files_limit: 10,
             typz_temp_dir: String::new(),
             open_pdf_after_export: false,
+            auto_snapshot: true,
+            snapshot_limit: 20,
         }
     }
 }
@@ -75,6 +91,9 @@ pub struct DocumentFile {
     /// .typz 解压后的工作目录（用于资源引用与编译）；纯 .typ 为 None。
     #[serde(default)]
     pub assets_dir: Option<String>,
+    /// 暂存草稿标记：不进最近文件列表，关闭时询问保存/不保存/取消。
+    #[serde(default)]
+    pub is_draft: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

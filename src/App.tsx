@@ -1,12 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AboutPage, NoticeDialog, ShortcutsDialog } from './components/Dialogs';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { listen } from '@tauri-apps/api/event';
+import {
+  AboutPage,
+  NoticeDialog,
+  RecoveryDialog,
+  SavePromptDialog,
+  ShortcutsDialog,
+} from './components/Dialogs';
 import { Sidebar } from './components/Sidebar';
 import { EditorPage } from './pages/EditorPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StartPage } from './pages/StartPage';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from './services/defaults';
 import { bridge } from './services';
-import type { DocumentFile, RecentFile, Settings, ShortcutItem, SidecarData } from './services';
+import type {
+  DocumentFile,
+  DraftInfo,
+  EditorGuard,
+  RecentFile,
+  Settings,
+  ShortcutItem,
+  SidecarData,
+} from './services';
 import { ThemeProvider } from './theme/ThemeProvider';
 import type { ThemeMode } from './theme/themes';
 
@@ -27,6 +43,17 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+function docDisplayName(doc: DocumentFile | null): string {
+  if (!doc) return '开始';
+  return doc.isDraft
+    ? doc.name.replace(/\.typz$/i, '')
+    : doc.name;
+}
+
+function snapshotKey(doc: DocumentFile): string {
+  return doc.isDraft ? (doc.assetsDir ?? doc.path) : doc.path;
+}
+
 export default function App() {
   const [settings, setSettings] = useState<Settings>(readInitialSettings);
   /** 每次「应用到当前文档」自增，通知 EditorPage 重写文档级 preamble 并刷新预览。 */
@@ -39,6 +66,12 @@ export default function App() {
   const [dialog, setDialog] = useState<'shortcuts' | 'notice' | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [savePrompt, setSavePrompt] = useState<(() => void | Promise<void>) | null>(null);
+  const [recoverable, setRecoverable] = useState<DraftInfo[] | null>(null);
+  const guardRef = useRef<EditorGuard | null>(null);
+  const leaveEditorRef = useRef<(action: () => void | Promise<void>) => Promise<void>>(
+    async () => {},
+  );
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -49,14 +82,19 @@ export default function App() {
     setRecent(await bridge.listRecentFiles());
   }, []);
 
+  const registerGuard = useCallback((guard: EditorGuard | null) => {
+    guardRef.current = guard;
+  }, []);
+
   useEffect(() => {
     void (async () => {
       try {
-        const [loadedSettings, loadedFonts, loadedRecent, loadedShortcuts] = await Promise.all([
+        const [loadedSettings, loadedFonts, loadedRecent, loadedShortcuts, drafts] = await Promise.all([
           bridge.loadSettings(),
           bridge.listSystemFonts(),
           bridge.listRecentFiles(),
           bridge.getShortcuts(),
+          bridge.listRecoverableDrafts(),
         ]);
         // 同步主题缓存到渲染前脚本，保证桌面态重启不闪浅色
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(loadedSettings));
@@ -64,11 +102,54 @@ export default function App() {
         setFonts(loadedFonts);
         setRecent(loadedRecent);
         setShortcuts(loadedShortcuts);
+        if (drafts.length > 0) setRecoverable(drafts);
       } catch (error) {
         notify(`初始化失败：${String(error)}`);
       }
     })();
   }, [notify]);
+
+  // 原生窗口标题：草稿显示「未命名 1 - TypDoc」，正式文档显示「文件名.typz - TypDoc」
+  useEffect(() => {
+    const title = activeDoc ? `${docDisplayName(activeDoc)} - TypDoc` : 'TypDoc';
+    void getCurrentWindow().setTitle(title).catch(() => {
+      // 浏览器开发态无原生窗口，忽略。
+    });
+  }, [activeDoc]);
+
+  // Tauri 2 onCloseRequested：先由 Rust 阻止关闭并发出事件，再走应用内三按钮询问
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen('typdoc-close-requested', () => {
+      void leaveEditorRef.current(finishCloseRef.current);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const finishClose = useCallback(async () => {
+    guardRef.current = null;
+    try {
+      await bridge.confirmClose();
+    } catch {
+      setActiveDoc(null);
+      setView('start');
+    }
+  }, []);
+  const finishCloseRef = useRef(finishClose);
+  finishCloseRef.current = finishClose;
+
+  const leaveEditor = useCallback(async (action: () => void | Promise<void>) => {
+    const guard = guardRef.current;
+    if (guard && guard.isDirty()) {
+      setSavePrompt(() => action);
+      return;
+    }
+    await action();
+  }, []);
+  leaveEditorRef.current = leaveEditor;
 
   const updateSettings = useCallback(
     (patch: Partial<Settings>) => {
@@ -92,7 +173,7 @@ export default function App() {
     [notify, updateSettings],
   );
 
-  const handleNewBlank = useCallback(async () => {
+  const doNewBlank = useCallback(async () => {
     try {
       const doc = await bridge.createBlankDocument();
       setActiveDoc(doc);
@@ -102,6 +183,11 @@ export default function App() {
       notify(`新建文档失败：${String(error)}`);
     }
   }, [notify, refreshRecent]);
+
+  const handleNewBlank = useCallback(async () => {
+    if (view === 'editor') await leaveEditor(doNewBlank);
+    else await doNewBlank();
+  }, [view, leaveEditor, doNewBlank]);
 
   const enterDoc = useCallback((doc: DocumentFile) => {
     if (doc.format === 'typ' && doc.sidecar) {
@@ -136,12 +222,20 @@ export default function App() {
   const handleSave = useCallback(
     async (content: string, sidecar: SidecarData | null) => {
       if (!activeDoc) return;
+      // Word 范式：首次保存暂存草稿时打开原生保存对话框，默认 .typz
+      if (activeDoc.isDraft) {
+        await handleSaveAs('typz', content, sidecar);
+        return;
+      }
       if (activeDoc.format === 'typ' && sidecar && (sidecar.comments.length > 0 || sidecar.suggestions.some((s) => s.status === 'pending'))) {
         notify('批注/未决建议无法写入纯 .typ，请使用「另存 .typz」');
       }
       const saved = await bridge.saveDocument({ ...activeDoc, content, sidecar });
       setActiveDoc(saved);
       await refreshRecent();
+      await bridge
+        .createSnapshot(snapshotKey(activeDoc), content, sidecar, activeDoc.assetsDir)
+        .catch(() => {});
     },
     [activeDoc, notify, refreshRecent],
   );
@@ -149,19 +243,26 @@ export default function App() {
   const handleSaveAs = useCallback(
     async (format: 'typ' | 'typz', content: string, sidecar: SidecarData | null) => {
       if (!activeDoc) return;
-      const target = await bridge.pickSavePath(baseName(replaceExtension(activeDoc.path, `.${format}`)), format);
+      const defaultName = activeDoc.isDraft
+        ? `${docDisplayName(activeDoc)}.typz`
+        : baseName(replaceExtension(activeDoc.path, `.${format}`));
+      const target = await bridge.pickSavePath(defaultName, format);
       if (!target) return;
-      const saved = await bridge.saveDocument({
+      const saved = await bridge.saveDocumentAs(target, {
         ...activeDoc,
         name: baseName(target),
         path: target,
         format,
         content,
         sidecar,
+        isDraft: false,
         modifiedAt: new Date().toISOString(),
       });
       setActiveDoc(saved);
       await refreshRecent();
+      await bridge
+        .createSnapshot(snapshotKey(saved), content, sidecar, saved.assetsDir)
+        .catch(() => {});
       notify(`已另存为 ${saved.name}`);
     },
     [activeDoc, notify, refreshRecent],
@@ -183,20 +284,79 @@ export default function App() {
     [activeDoc, notify, settings.openPdfAfterExport],
   );
 
+  const handlePromptChoice = useCallback(
+    async (choice: 'save' | 'discard') => {
+      const action = savePrompt;
+      setSavePrompt(null);
+      if (!action) return;
+      const guard = guardRef.current;
+      const doc = activeDoc;
+      try {
+        if (choice === 'save' && guard && doc) {
+          const state = guard.getState();
+          if (doc.isDraft) {
+            const target = await bridge.pickSavePath(`${docDisplayName(doc)}.typz`, 'typz');
+            if (!target) {
+              notify('已取消保存，仍在编辑中');
+              return;
+            }
+            const saved = await bridge.saveDocumentAs(target, {
+              ...doc,
+              ...state,
+              name: baseName(target),
+              path: target,
+              format: target.toLowerCase().endsWith('.typ') ? 'typ' : 'typz',
+              isDraft: false,
+              modifiedAt: new Date().toISOString(),
+            });
+            setActiveDoc(saved);
+            await refreshRecent();
+            await bridge.createSnapshot(snapshotKey(saved), state.content, state.sidecar, saved.assetsDir).catch(() => {});
+          } else {
+            await handleSave(state.content, state.sidecar);
+          }
+          guard.discard();
+        } else if (choice === 'discard' && guard && doc) {
+          if (doc.isDraft) {
+            const id = doc.assetsDir?.split(/[\\/]/).pop();
+            if (id) await bridge.deleteDraft(id);
+          }
+          guard.discard();
+        }
+        await action();
+      } catch (error) {
+        notify(`操作失败：${String(error)}`);
+      }
+    },
+    [savePrompt, activeDoc, handleSave, notify, refreshRecent],
+  );
+
   const clearRecent = useCallback(async () => {
     await bridge.clearRecentFiles();
     await refreshRecent();
     notify('已清空最近文件记录');
   }, [notify, refreshRecent]);
 
+  const cleanupSnapshots = useCallback(async () => {
+    const count = await bridge.cleanupSnapshots(null);
+    notify(`已清理 ${count} 个本地快照`);
+  }, [notify]);
+
+  const handleBack = useCallback(async () => {
+    await leaveEditor(async () => {
+      setActiveDoc(null);
+      setView('start');
+    });
+  }, [leaveEditor]);
+
   return (
     <ThemeProvider mode={settings.theme as ThemeMode}>
       <div className="app-shell">
         <div className="word-titlebar">
           <span className="titlebar-name">TypDoc</span>
-          <span className="titlebar-doc">{activeDoc ? activeDoc.name : '开始'}</span>
+          <span className="titlebar-doc">{activeDoc ? docDisplayName(activeDoc) : '开始'}</span>
           <span className="titlebar-spacer" />
-          <span>v0.0.3</span>
+          <span>v0.0.4</span>
         </div>
         <div className="app-body">
           <Sidebar
@@ -225,6 +385,7 @@ export default function App() {
                 onChange={updateSettings}
                 onApplyToCurrent={applyToCurrentDocument}
                 onClearRecent={() => void clearRecent()}
+                onCleanupSnapshots={() => void cleanupSnapshots()}
                 onShowShortcuts={() => setDialog('shortcuts')}
                 onShowNotice={() => setDialog('notice')}
                 onClose={() => setView('start')}
@@ -238,10 +399,11 @@ export default function App() {
                 settings={settings}
                 settingsVersion={settingsVersion}
                 fonts={fonts}
+                onRegisterGuard={registerGuard}
                 onSave={handleSave}
                 onSaveAs={handleSaveAs}
                 onExportPdf={handleExportPdf}
-                onBack={() => setView('start')}
+                onBack={() => void handleBack()}
                 onNotify={notify}
               />
             )}
@@ -253,6 +415,37 @@ export default function App() {
         <ShortcutsDialog items={shortcuts} onClose={() => setDialog(null)} />
       )}
       {dialog === 'notice' && <NoticeDialog onClose={() => setDialog(null)} />}
+      {savePrompt && activeDoc && (
+        <SavePromptDialog
+          title={docDisplayName(activeDoc)}
+          isDraft={Boolean(activeDoc.isDraft)}
+          onSave={() => void handlePromptChoice('save')}
+          onDiscard={() => void handlePromptChoice('discard')}
+          onCancel={() => setSavePrompt(null)}
+        />
+      )}
+      {recoverable && (
+        <RecoveryDialog
+          drafts={recoverable}
+          onRestore={(id) => {
+            void (async () => {
+              try {
+                enterDoc(await bridge.openDraft(id));
+                setRecoverable(null);
+              } catch (error) {
+                notify(`恢复草稿失败：${String(error)}`);
+              }
+            })();
+          }}
+          onDelete={(id) => {
+            void (async () => {
+              await bridge.deleteDraft(id);
+              setRecoverable((prev) => (prev ?? []).filter((d) => d.id !== id));
+            })();
+          }}
+          onClose={() => setRecoverable(null)}
+        />
+      )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </ThemeProvider>
   );
