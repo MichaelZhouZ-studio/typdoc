@@ -2,6 +2,20 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.0.3 修复轮 (2026-12-31)
+
+按人工点测反馈重做编辑核心三条链路（版本号保持 0.0.3；基线为 `tag v0.0.3`）。
+
+### Fixed
+- **设置 → 文档 → 预览联动**：选项页新增「应用到当前文档」，重写当前文档 `#set text` / `#set page` 并刷新画布与预览；新建文档继续携带默认 `DengXian` / `zh(5)` / A4 2.5cm。
+- **选区状态同步**：补齐 `TypstTextStyle` 的 `fontFamily`/`fontSize`/`zhArg` 属性（此前被 ProseMirror 静默丢弃），由 `selection.ts` 统一计算选区状态驱动 Ribbon 与状态栏；字号/样式/字体/加粗等控件改为受控。
+- **审阅模式**：改为 Word 式可编辑修订模式；直接打字/删除即记录插入（作者色下划线）与删除（作者色删除线）修订，逐条接受/拒绝；未决插入不写入纯 `.typ`，修订存 `.typz` sidecar；查看模式仍只读。
+
+### Added
+- Git 仓库、`.gitignore`（排除 `node_modules`/`target`/构建产物/本机配置与日志，保留锁文件）、`tag v0.0.3`、`CHANGELOG.md`。
+- 作者署名 `Zhou Michael`：开始页底部、关于页、安装包发布者、README 与 LICENSE 署名条款。
+- `scripts/verify-core.mjs`：修订差分、序列化与 preamble 联动的本地回归断言（5/5 PASS）。
+
 ## 0.0.3 (2026-12-30)
 
 真实图形编辑与 Typst 编译预览版本（首个完整 v0.0.3 发布，`tag v0.0.3`）。
