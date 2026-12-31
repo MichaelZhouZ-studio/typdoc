@@ -3,13 +3,44 @@ mod models;
 mod state;
 
 use state::AppState;
+use std::path::PathBuf;
 use tauri::{Emitter, Manager};
+
+/// 从启动参数中找出第一个存在的 .typz/.typ 文件路径（Windows 双击文件关联启动）。
+pub(crate) fn startup_file_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<PathBuf> {
+    for raw in args.into_iter().skip(1) {
+        let trimmed = raw.trim().trim_matches('"');
+        if trimmed.starts_with('-') {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if !(lower.ends_with(".typz") || lower.ends_with(".typ")) {
+            continue;
+        }
+        let candidate = PathBuf::from(trimmed);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            if let Some(file) = startup_file_from_args(std::env::args()) {
+                let state = app.state::<AppState>();
+                let mut guard = match state.startup_file.lock() {
+                    Ok(g) => g,
+                    Err(_) => return Ok(()),
+                };
+                *guard = Some(file.to_string_lossy().into_owned());
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -37,6 +68,10 @@ pub fn run() {
             commands::files::read_image_asset,
             commands::drafts::delete_draft,
             commands::drafts::list_recoverable_drafts,
+            commands::drafts::list_all_drafts,
+            commands::drafts::dismiss_draft,
+            commands::drafts::dismiss_all_drafts,
+            commands::drafts::delete_all_drafts,
             commands::drafts::open_draft,
             commands::snapshots::create_snapshot,
             commands::snapshots::list_snapshots,
@@ -50,6 +85,7 @@ pub fn run() {
             commands::typst_engine::open_in_shell,
             commands::typst_engine::typst_compile_smoke,
             confirm_close,
+            take_startup_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TypDoc");
@@ -63,4 +99,48 @@ fn confirm_close(app: tauri::AppHandle) -> Result<(), String> {
         window.close().map_err(|e| format!("关闭窗口失败: {e}"))?;
     }
     Ok(())
+}
+
+/// 前端启动时调用：一次性取走双击文件关联传入的 .typz/.typ 路径。
+#[tauri::command]
+fn take_startup_file(state: tauri::State<'_, AppState>) -> Option<String> {
+    state
+        .startup_file
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::startup_file_from_args;
+    use std::fs;
+
+    #[test]
+    fn startup_arg_picks_existing_typz_or_typ() {
+        let dir = std::env::temp_dir().join(format!("typdoc-startup-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("doc.typz");
+        fs::write(&f, "x").unwrap();
+        let path = f.to_string_lossy().into_owned();
+        assert_eq!(
+            startup_file_from_args(vec!["typdoc.exe".into(), "--flag".into(), path.clone()]),
+            Some(f.clone()),
+            "启动参数中的存在的 .typz 应被识别"
+        );
+        assert_eq!(
+            startup_file_from_args(vec!["typdoc.exe".into(), dir.join("missing.typz").to_string_lossy().into_owned()]),
+            None,
+            "不存在的路径应忽略"
+        );
+        let txt = dir.join("a.txt");
+        fs::write(&txt, "x").unwrap();
+        assert_eq!(
+            startup_file_from_args(vec!["typdoc.exe".into(), txt.to_string_lossy().into_owned()]),
+            None,
+            "非 .typz/.typ 扩展名应忽略"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

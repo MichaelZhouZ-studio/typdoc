@@ -67,13 +67,13 @@ const TABS: { key: RibbonTab; label: string }[] = [
   { key: 'help', label: '帮助' },
 ];
 
-const STYLES: { label: string; className: string; shortcut?: string; apply: (c: NonNullable<ReturnType<Editor['chain']>>) => void }[] = [
+const STYLES: { label: string; className: string; shortcut?: string; disabled?: boolean; hint?: string; apply: (c: NonNullable<ReturnType<Editor['chain']>>) => void }[] = [
   { label: '正文', className: 'style-body', shortcut: 'Ctrl+Shift+N', apply: (c) => c.setParagraph().run() },
-  { label: '无间隔', className: 'style-no-spacing', apply: (c) => c.setParagraph().run() },
+  { label: '无间隔', className: 'style-no-spacing', disabled: true, hint: '尚未实现：无间隔样式', apply: (c) => c.setParagraph().run() },
   { label: '标题 1', className: 'style-h1', shortcut: 'Ctrl+1', apply: (c) => c.setHeading({ level: 1 }).run() },
   { label: '标题 2', className: 'style-h2', shortcut: 'Ctrl+2', apply: (c) => c.setHeading({ level: 2 }).run() },
   { label: '标题 3', className: 'style-title', shortcut: 'Ctrl+3', apply: (c) => c.setHeading({ level: 3 }).run() },
-  { label: '副标题', className: 'style-subtitle', apply: (c) => c.setHeading({ level: 2 }).run() },
+  { label: '副标题', className: 'style-subtitle', disabled: true, hint: '尚未实现：副标题样式', apply: (c) => c.setHeading({ level: 2 }).run() },
 ];
 
 function WIconButton({
@@ -266,7 +266,7 @@ export function Ribbon(props: RibbonProps) {
           <option value="review">审阅</option>
           <option value="view">查看</option>
         </select>
-        <button type="button" className="w-share-btn" onClick={() => props.onOpenBackstage('share')}>
+        <button type="button" className="w-share-btn" disabled title="尚未实现：共享与协作（仅本地处理）" onClick={() => {}}>
           <WordIcon name="share" size={14} /> 共享
         </button>
       </div>
@@ -314,7 +314,7 @@ export function Ribbon(props: RibbonProps) {
                 </select>
                 <WIconButton icon="fontIncrease" label="增大字号" disabled={readonly} onClick={() => changeSize(2)} />
                 <WIconButton icon="fontDecrease" label="减小字号" disabled={readonly} onClick={() => changeSize(-2)} />
-                <WIconButton icon="textCase" label="更改大小写" disabled={readonly} onClick={() => props.onNotify('中文排版无需大小写转换')} />
+                <WIconButton icon="textCase" label="更改大小写（尚未实现）" disabled onClick={() => {}} />
                 <WIconButton icon="clearFormatting" label="清除格式" disabled={readonly} onClick={() => chain()?.unsetAllMarks().run()} />
               </div>
               <div className="w-ribbon-row">
@@ -322,9 +322,9 @@ export function Ribbon(props: RibbonProps) {
                 <WIconButton icon="italic" label="倾斜 (Ctrl+I)" active={selection.italic} disabled={readonly} onClick={() => chain()?.toggleItalic().run()} />
                 <WIconButton icon="underline" label="下划线 (Ctrl+U)" active={selection.underline} disabled={readonly} onClick={() => chain()?.toggleUnderline().run()} />
                 <WIconButton icon="strike" label="删除线" active={selection.strike} disabled={readonly} onClick={() => chain()?.toggleStrike().run()} />
-                <WIconButton icon="subscript" label="下标" disabled={readonly} onClick={() => props.onNotify('下标将在后续版本支持 Typst 语法')} />
-                <WIconButton icon="superscript" label="上标" disabled={readonly} onClick={() => props.onNotify('上标将在后续版本支持 Typst 语法')} />
-                <WIconButton icon="textEffects" label="文本效果" disabled={readonly} onClick={() => props.onNotify('文本效果将在后续版本支持')} />
+                <WIconButton icon="subscript" label="下标（尚未实现）" disabled onClick={() => {}} />
+                <WIconButton icon="superscript" label="上标（尚未实现）" disabled onClick={() => {}} />
+                <WIconButton icon="textEffects" label="文本效果（尚未实现）" disabled onClick={() => {}} />
                 <WIconButton icon="highlight" label="突出显示" active={selection.highlight} disabled={readonly} onClick={() => chain()?.toggleHighlight().run()} />
                 <label className="w-color-picker" title="字体颜色">
                   <WordIcon name="fontColor" size={18} />
@@ -332,7 +332,7 @@ export function Ribbon(props: RibbonProps) {
                   <input type="color" aria-label="字体颜色" disabled={readonly} value={selection.color}
                     onChange={(e) => chain()?.setColor(e.target.value).run()} />
                 </label>
-                <WIconButton icon="borders" label="字符边框" disabled={readonly} onClick={() => props.onNotify('字符边框将在后续版本支持')} />
+                <WIconButton icon="borders" label="字符边框（尚未实现）" disabled onClick={() => {}} />
               </div>
             </WGroup>
 
@@ -340,20 +340,20 @@ export function Ribbon(props: RibbonProps) {
               <div className="w-ribbon-row">
                 <WIconButton icon="bulletList" label="项目符号" active={selection.bulletList} disabled={readonly} onClick={() => chain()?.toggleBulletList().run()} />
                 <WIconButton icon="numberedList" label="编号" active={selection.orderedList} disabled={readonly} onClick={() => chain()?.toggleOrderedList().run()} />
-                <WIconButton icon="multilevelList" label="多级列表" disabled={readonly} onClick={() => chain()?.toggleBulletList().run()} />
+                <WIconButton icon="multilevelList" label="多级列表（尚未实现）" disabled onClick={() => {}} />
                 <WIconButton icon="indentDecrease" label="减少缩进" disabled={readonly} onClick={() => chain()?.liftListItem('listItem').run()} />
                 <WIconButton icon="indentIncrease" label="增加缩进" disabled={readonly} onClick={() => chain()?.sinkListItem('listItem').run()} />
-                <WIconButton icon="sort" label="排序" disabled={readonly} onClick={() => props.onNotify('段落排序将在后续版本支持')} />
-                <WIconButton icon="paragraphMarks" label="显示/隐藏编辑标记" onClick={() => props.onNotify('编辑标记仅用于排版辅助')} />
+                <WIconButton icon="sort" label="排序（尚未实现）" disabled onClick={() => {}} />
+                <WIconButton icon="paragraphMarks" label="编辑标记（尚未实现）" disabled onClick={() => {}} />
               </div>
               <div className="w-ribbon-row">
                 <WIconButton icon="alignLeft" label="左对齐" active={selection.align === 'left'} onClick={() => chain()?.setTextAlign('left').run()} />
                 <WIconButton icon="alignCenter" label="居中" active={selection.align === 'center'} onClick={() => chain()?.setTextAlign('center').run()} />
                 <WIconButton icon="alignRight" label="右对齐" active={selection.align === 'right'} onClick={() => chain()?.setTextAlign('right').run()} />
                 <WIconButton icon="alignJustify" label="两端对齐" active={selection.align === 'justify'} onClick={() => chain()?.setTextAlign('justify').run()} />
-                <WIconButton icon="lineSpacing" label="行距" onClick={() => props.onNotify('行距由 Typst 首行缩进与段落配置控制')} />
-                <WIconButton icon="shading" label="底纹" disabled={readonly} onClick={() => chain()?.toggleHighlight().run()} />
-                <WIconButton icon="borders" label="边框" disabled={readonly} onClick={() => props.onNotify('段落边框将在后续版本支持')} />
+                <WIconButton icon="lineSpacing" label="行距（由文档 Typst 配置控制）" disabled onClick={() => {}} />
+                <WIconButton icon="shading" label="底纹" title="底纹（以突出显示实现）" disabled={readonly} onClick={() => chain()?.toggleHighlight().run()} />
+                <WIconButton icon="borders" label="段落边框（尚未实现）" disabled onClick={() => {}} />
               </div>
             </WGroup>
 
@@ -365,8 +365,8 @@ export function Ribbon(props: RibbonProps) {
                       key={s.label}
                       type="button"
                       className={`w-style-card ${s.className}${selection.style === s.label ? ' active' : ''}`}
-                      disabled={readonly}
-                      title={s.shortcut ? `${s.label} (${s.shortcut})` : s.label}
+                      disabled={readonly || Boolean(s.disabled)}
+                      title={s.disabled ? s.hint ?? `尚未实现：${s.label}` : s.shortcut ? `${s.label} (${s.shortcut})` : s.label}
                       onClick={() => {
                         const c = chain();
                         if (c) s.apply(c);
@@ -474,10 +474,10 @@ export function Ribbon(props: RibbonProps) {
         {(['draw', 'design', 'layout', 'references', 'mailings', 'help'] as RibbonTab[]).includes(tab) && (
           <WGroup name={TABS.find((t) => t.key === tab)?.label ?? ''}>
             <div className="w-placeholder-ribbon">
-              此选项卡为入口占位（v0.1.0 仅实现「开始」选项卡及插入/审阅/视图核心功能）
+              本选项卡尚未实现（仅保留入口占位）；当前可用：开始 / 插入 / 视图 / 审阅
               <div className="w-placeholder-actions">
                 <button type="button" onClick={() => onTabChange('home')}>返回「开始」选项卡</button>
-                <button type="button" onClick={() => props.onOpenBackstage('home')}>打开文件页面</button>
+                <button type="button" disabled title="尚未实现：该选项卡功能">更多功能（尚未实现）</button>
               </div>
             </div>
           </WGroup>

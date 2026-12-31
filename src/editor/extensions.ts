@@ -27,16 +27,17 @@ export interface RevisionMeta {
   mergeOffset?: number;
 }
 
-interface SuggestionRun {
+export interface SuggestionRun {
   id: string;
   kind: string;
   author: string;
+  createdAt: string;
   from: number;
   to: number;
 }
 
 /** 按扁平文本偏移收集修订标记连续段（同 id 且相邻的文本合并为一段）。 */
-function collectSuggestionRuns(doc: any): SuggestionRun[] {
+export function collectSuggestionRuns(doc: any): SuggestionRun[] {
   const runs: SuggestionRun[] = [];
   let offset = 0;
   doc.descendants((node: any) => {
@@ -54,6 +55,7 @@ function collectSuggestionRuns(doc: any): SuggestionRun[] {
           id,
           kind: String(attrs.kind ?? 'insert'),
           author: String(attrs.author ?? ''),
+          createdAt: String(attrs.createdAt ?? ''),
           from: offset,
           to: offset + text.length,
         });

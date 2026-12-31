@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import {
   AboutPage,
+  DraftsDialog,
   NoticeDialog,
   RecoveryDialog,
   SavePromptDialog,
@@ -76,7 +77,11 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [savePrompt, setSavePrompt] = useState<(() => void | Promise<void>) | null>(null);
   const [recoverable, setRecoverable] = useState<DraftInfo[] | null>(null);
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  const [allDrafts, setAllDrafts] = useState<DraftInfo[]>([]);
   const guardRef = useRef<EditorGuard | null>(null);
+  const activeDocRef = useRef<DocumentFile | null>(null);
+  activeDocRef.current = activeDoc;
   const leaveEditorRef = useRef<(action: () => void | Promise<void>) => Promise<void>>(
     async () => {},
   );
@@ -89,6 +94,9 @@ export default function App() {
   const refreshRecent = useCallback(async () => {
     setRecent(await bridge.listRecentFiles());
   }, []);
+
+  /** 初始化阶段（含双击文件启动）直接进编辑页用，避免闭包依赖顺序问题。 */
+  const enterDocRef = useRef<(doc: DocumentFile) => void>(() => {});
 
   const registerGuard = useCallback((guard: EditorGuard | null) => {
     guardRef.current = guard;
@@ -119,6 +127,22 @@ export default function App() {
         setFonts(loadedFonts);
         setRecent(loadedRecent);
         setShortcuts(loadedShortcuts);
+        // 双击 .typz/.typ 启动：优先直达编辑页，不弹草稿恢复框抢流程
+        let startupPath: string | null = null;
+        try {
+          startupPath = await bridge.takeStartupFile();
+        } catch {
+          startupPath = null;
+        }
+        if (startupPath) {
+          try {
+            const doc = await bridge.openDocument(startupPath);
+            enterDocRef.current(doc);
+            return;
+          } catch (error) {
+            notify(`无法打开启动文件（已返回首页）：${String(error)}`);
+          }
+        }
         if (drafts.length > 0) setRecoverable(drafts);
       } catch (error) {
         notify(`初始化失败：${String(error)}`);
@@ -163,6 +187,12 @@ export default function App() {
     if (guard && guard.isDirty()) {
       setSavePrompt(() => action);
       return;
+    }
+    // 正常离开草稿（无未保存改动）：清理暂存草稿，避免下次启动残留恢复提示
+    const doc = activeDocRef.current;
+    if (doc?.isDraft) {
+      const id = doc.assetsDir?.split(/[\\/]/).pop();
+      if (id) await bridge.deleteDraft(id).catch(() => {});
     }
     await action();
   }, []);
@@ -213,6 +243,7 @@ export default function App() {
     setActiveDoc(doc);
     setView('editor');
   }, [notify]);
+  enterDocRef.current = enterDoc;
 
   const handleOpenPath = useCallback(
     async (path: string) => {
@@ -417,6 +448,30 @@ export default function App() {
     });
   }, [leaveEditor]);
 
+  const refreshAllDrafts = useCallback(async () => {
+    try {
+      setAllDrafts(await bridge.listAllDrafts());
+    } catch (error) {
+      notify(`读取草稿列表失败：${String(error)}`);
+    }
+  }, [notify]);
+
+  const openDraftsManager = useCallback(() => {
+    setDraftsOpen(true);
+    void refreshAllDrafts();
+  }, [refreshAllDrafts]);
+
+  const clearAllDrafts = useCallback(async () => {
+    try {
+      const removed = await bridge.deleteAllDrafts();
+      await refreshAllDrafts();
+      setRecoverable(null);
+      notify(`已清空历史草稿 ${removed} 份`);
+    } catch (error) {
+      notify(`清空草稿失败：${String(error)}`);
+    }
+  }, [notify, refreshAllDrafts]);
+
   return (
     <ThemeProvider mode={settings.theme as ThemeMode}>
       <div className="app-shell">
@@ -490,6 +545,7 @@ export default function App() {
                     onApplyToCurrent={applyToCurrentDocument}
                     onClearRecent={() => void clearRecent()}
                     onCleanupSnapshots={() => void cleanupSnapshots()}
+                    onManageDrafts={openDraftsManager}
                     onShowShortcuts={() => setDialog('shortcuts')}
                     onShowNotice={() => setDialog('notice')}
                     onClose={() => setView('start')}
@@ -536,7 +592,8 @@ export default function App() {
           onCancel={() => setSavePrompt(null)}
         />
       )}
-      {recoverable && (
+      {/* 草稿恢复框只出现在首页，绝不覆盖双击启动直达的编辑页 */}
+      {recoverable && view !== 'editor' && !draftsOpen && (
         <RecoveryDialog
           drafts={recoverable}
           onRestore={(id) => {
@@ -553,9 +610,41 @@ export default function App() {
             void (async () => {
               await bridge.deleteDraft(id);
               setRecoverable((prev) => (prev ?? []).filter((d) => d.id !== id));
+              if ((recoverable ?? []).filter((d) => d.id !== id).length === 0) setRecoverable(null);
             })();
           }}
-          onClose={() => setRecoverable(null)}
+          onDismiss={() => {
+            void (async () => {
+              await bridge.dismissAllDrafts().catch(() => {});
+              setRecoverable(null);
+              notify('已稍后处理：这些草稿不再提示，可在 选项 → 草稿管理 中找回');
+            })();
+          }}
+        />
+      )}
+      {draftsOpen && (
+        <DraftsDialog
+          drafts={allDrafts}
+          onRestore={(id) => {
+            void (async () => {
+              try {
+                enterDoc(await bridge.openDraft(id));
+                setDraftsOpen(false);
+                setRecoverable(null);
+              } catch (error) {
+                notify(`恢复草稿失败：${String(error)}`);
+              }
+            })();
+          }}
+          onDelete={(id) => {
+            void (async () => {
+              await bridge.deleteDraft(id);
+              await refreshAllDrafts();
+            })();
+          }}
+          onClearAll={() => void clearAllDrafts()}
+          onRefresh={() => void refreshAllDrafts()}
+          onClose={() => setDraftsOpen(false)}
         />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}

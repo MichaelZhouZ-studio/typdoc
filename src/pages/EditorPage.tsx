@@ -9,7 +9,8 @@ import { WordIcon } from '../components/FluentIcons';
 import type { BackstageSection } from '../pages/BackstagePage';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
-import type { RevisionMeta } from '../editor/extensions';
+import { collectSuggestionRuns } from '../editor/extensions';
+import { mergeSuggestions } from '../editor/reviewSync';
 import { computeSelectionState } from '../editor/selection';
 import type { SelectionState } from '../editor/selection';
 import { applyFindQuery, findMatches, replaceAllMatches } from '../editor/findHighlight';
@@ -301,6 +302,9 @@ export function EditorPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, currentSource, sidecar, onRegisterGuard, settings, docTitle, onNotify, fonts]);
 
+  // 记录曾在文档中出现过修订标记的 id：用于区分「刚恢复尚未挂标记」与「已被接受/拒绝/撤销」的未决项
+  const seenRevisionRef = useRef<Set<string>>(new Set());
+
   // 创建真实 TipTap 编辑器
   useEffect(() => {
     if (!hostRef.current || !hydratedInitial || hydratedInitial.key !== doc.path) return;
@@ -315,41 +319,30 @@ export function EditorPage({
         setEditorTick((n) => n + 1);
       },
       onTransaction: (transaction) => {
-        const revision = transaction.getMeta('typdocRevision') as RevisionMeta | undefined;
-        if (revision) {
-          setSuggestions((prev) => {
-            const existing = prev.find((s) => s.id === revision.id);
-            if (existing) {
-              // 连续输入/删除并入同一修订：按字符偏移拼接文本，不新增条目
-              const offset = Math.max(0, Math.min(revision.mergeOffset ?? existing.text.length, existing.text.length));
-              const mergedText = existing.text.slice(0, offset) + revision.text + existing.text.slice(offset);
-              return prev.map((s) =>
-                s.id === revision.id
-                  ? { ...s, text: mergedText, author: s.author ?? revision.author, createdAt: revision.createdAt }
-                  : s,
-              );
+        // 单一审阅状态源：每次文档变化都从编辑器中的 typdocSuggestion 标记实时派生修订列表，
+        // 不再依赖 transaction meta（TipTap 的 onTransaction 只收到原始事务，读不到插件追加事务的 meta）。
+        if (transaction.docChanged) {
+          const ed = editorRef.current;
+          if (ed) {
+            const flatText = flattenTextWithPositions(ed.state.doc).text;
+            const runs = collectSuggestionRuns(ed.state.doc);
+            const seen = seenRevisionRef.current;
+            for (const r of runs) if (r.id) seen.add(r.id);
+            setSuggestions((prev) => mergeSuggestions(prev, runs, flatText, seen));
+            if (runs.length > 0) {
+              setDirty(true);
+              setSaveStatus('未保存');
             }
-            return [
-              ...prev,
-              {
-                id: revision.id,
-                kind: revision.kind,
-                text: revision.text,
-                status: 'pending',
-                createdAt: revision.createdAt,
-                author: revision.author,
-              },
-            ];
-          });
-          setDirty(true);
-          setSaveStatus('未保存');
+          }
           setEditorTick((n) => n + 1);
         }
-        setSelection(computeSelectionState(editor, typographyRef.current));
+        const instance = editorRef.current;
+        if (instance) setSelection(computeSelectionState(instance, typographyRef.current));
       },
     });
     editorRef.current = editor;
     setEditorInstance(editor);
+    seenRevisionRef.current = new Set();
     setSelection(computeSelectionState(editor, typographyRef.current));
     setEditorTick((n) => n + 1);
     return () => {
@@ -749,6 +742,10 @@ export function EditorPage({
       if (commentDraft?.id === id) setCommentDraft(null);
       setDirty(true);
       setSaveStatus('未保存');
+      onNotify('已删除批注并清除正文高亮');
+    },
+    [clearCommentMark, commentDraft, onNotify],
+  );
 
   // 核心 Word 快捷键：编辑器聚焦/非输入法组合态生效，不拦截 Ctrl+C/V/X
   useEffect(() => {
@@ -822,11 +819,6 @@ export function EditorPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [doSave, mode, onNewBlank, onOpen, addComment, onNotify]);
 
-      onNotify('已删除批注并清除正文高亮');
-    },
-    [clearCommentMark, commentDraft, onNotify],
-  );
-
   const locateComment = useCallback(
     (c: CommentItem) => {
       const editor = editorRef.current;
@@ -847,6 +839,36 @@ export function EditorPage({
     },
     [jumpToText],
   );
+
+  const locateSuggestionItem = useCallback(
+    (s: SuggestionItem) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      let from = -1;
+      let to = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (!node.isText) return true;
+        for (const m of node.marks ?? []) {
+          if (m.type.name === 'typdocSuggestion' && m.attrs?.suggestionId === s.id) {
+            if (from < 0) from = pos;
+            to = pos + node.nodeSize;
+          }
+        }
+        return true;
+      });
+      if (from >= 0) {
+        editor.chain().focus().setTextSelection({ from, to: Math.max(from, to) }).scrollIntoView().run();
+      } else {
+        jumpToText(s.text);
+      }
+    },
+    [jumpToText],
+  );
+
+  // 进入审阅模式时若侧栏被关掉或停在别的页签，自动切到「审阅」实时显示修订
+  useEffect(() => {
+    if (mode === 'review') setSideTab((prev) => prev ?? 'review');
+  }, [mode]);
 
   const pendingSuggestionCount = suggestions.filter((s) => s.status === 'pending').length;
 
@@ -1109,6 +1131,7 @@ export function EditorPage({
             onLocateComment={locateComment}
             onAcceptSuggestion={(id) => resolveSuggestion(id, true)}
             onRejectSuggestion={(id) => resolveSuggestion(id, false)}
+            onLocateSuggestion={locateSuggestionItem}
             onTypzHint={() => onNotify('批注与未决建议仅能完整保存在 .typz；请用「另存 .typz」')}
             snapshots={snapshots}
             selectedSnapshot={selectedSnapshot}

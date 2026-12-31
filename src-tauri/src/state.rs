@@ -9,6 +9,8 @@ pub struct AppState {
     pub typz_work_dirs: Mutex<HashMap<String, PathBuf>>,
     /// 仅当应用内「保存 / 不保存 / 取消」询问完成后置 true，允许窗口真正关闭。
     pub allow_close: AtomicBool,
+    /// 双击 .typz/.typ 启动时传入的文件路径（启动参数），由前端一次性取走并直达编辑页。
+    pub startup_file: Mutex<Option<String>>,
 }
 
 impl AppState {

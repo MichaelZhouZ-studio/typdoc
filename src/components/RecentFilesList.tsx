@@ -52,7 +52,9 @@ export function RecentFilesList({
               role="tab"
               aria-selected={tab === key}
               className={`word-pill${tab === key ? ' active' : ''}`}
-              onClick={() => onTabChange(key)}
+              disabled={key !== 'recent'}
+              title={key === 'recent' ? '最近文件' : `尚未实现：${label}（仅保留入口）`}
+              onClick={() => { if (key === 'recent') onTabChange(key); }}
             >
               {label}
             </button>

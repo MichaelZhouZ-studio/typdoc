@@ -239,6 +239,26 @@ export function createMockAdapter(): TypDocBridge {
       return [];
     },
 
+    async listAllDrafts() {
+      return [];
+    },
+
+    async dismissDraft() {
+      // 浏览器 mock 无真实草稿目录。
+    },
+
+    async dismissAllDrafts() {
+      // 浏览器 mock 无真实草稿目录。
+    },
+
+    async deleteAllDrafts() {
+      return 0;
+    },
+
+    async takeStartupFile() {
+      return null;
+    },
+
     async confirmClose(): Promise<void> {
       // 浏览器态无需窗口关闭许可。
     },

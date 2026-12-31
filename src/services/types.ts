@@ -91,6 +91,8 @@ export interface DraftInfo {
   title: string;
   modifiedAt: string;
   path: string;
+  /** 是否已被「稍后处理」持久忽略 */
+  ignored?: boolean;
 }
 
 export interface SnapshotInfo {
@@ -167,6 +169,11 @@ export interface TypDocBridge {
   deleteDraft(draftId: string): Promise<void>;
   /** 应用异常退出后残留的暂存草稿，用于启动恢复提示。 */
   listRecoverableDrafts(): Promise<DraftInfo[]>;
+  listAllDrafts(): Promise<DraftInfo[]>;
+  dismissDraft(draftId: string): Promise<void>;
+  dismissAllDrafts(): Promise<void>;
+  deleteAllDrafts(): Promise<number>;
+  takeStartupFile(): Promise<string | null>;
   /** 清空关闭确认标记并允许窗口真正退出。 */
   confirmClose(): Promise<void>;
   createSnapshot(

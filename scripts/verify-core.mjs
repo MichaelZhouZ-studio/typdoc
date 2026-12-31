@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { buildSync } from 'esbuild';
 import { createRequire } from 'node:module';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -223,7 +223,7 @@ assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-hei
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
 assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
-assert.equal(tauriConf.version, '0.1.3');
+assert.equal(tauriConf.version, '0.1.4');
 
 // 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
 const newDocSource = [
@@ -579,7 +579,7 @@ assert.ok(/model\?: unknown/.test(typesSrc), 'SidecarData 需声明 model 快照
 
 // 21.10 构建磁盘纪律：prebuild 守卫、清理过期哈希目录与空间阈值检查存在
 const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-assert.equal(pkg.version, '0.1.3', 'package.json 版本应为 0.1.3');
+assert.equal(pkg.version, '0.1.4', 'package.json 版本应为 0.1.4');
 assert.equal(pkg.scripts.prebuild, 'node scripts/build-guard.mjs', 'npm run build 前必须运行磁盘守卫');
 const guardSrc = readFileSync(fileURLToPath(new URL('../scripts/build-guard.mjs', import.meta.url)), 'utf8');
 for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfsSync', 'rmSync', 'process.exit(1)']) {
@@ -587,4 +587,103 @@ for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfs
 }
 assert.ok(!/mklink|\/J|Junction/i.test(guardSrc), '不得用 node_modules 目录联接绕过空间检查');
 
-console.log('verify-core: 21/21 PASS (含 30+ 项 v0.1.2 回归断言与 9 组 v0.1.3 序列化/双路径/磁盘守卫断言)');
+// ===== 22. v0.1.4 修复回归（草稿/双击直达/审阅右栏/按钮审计/清理）=====
+
+// 22.1 审阅状态单一来源：mergeSuggestions 由文档标记实时派生修订列表
+const reviewSync = loadTS('../src/editor/reviewSync.ts');
+const baseSuggestions = [{ id: 'rev_old', kind: 'insert', text: '旧', status: 'pending', createdAt: '2026-01-01T00:00:00Z', author: 'Zhou Michael' }];
+const seen1 = new Set();
+// 文档中没有任何修订标记：未在文档出现过的未决项（刚恢复尚未挂标记）保留，不误删
+const keepUnseen = reviewSync.mergeSuggestions(baseSuggestions, [], '正文', seen1);
+assert.equal(keepUnseen.length, 1, '尚未在文档中出现的未决修订不应被误删');
+// 文档第一次出现新修订标记：新增 pending 条目并记录 seen
+const runsA = [{ id: 'rev_new', kind: 'insert', author: 'Zhou Michael', createdAt: '2026-12-31T00:00:00Z', from: 2, to: 5 }];
+const afterAdd = reviewSync.mergeSuggestions(baseSuggestions, runsA, '正文新增内容', seen1);
+assert.ok(afterAdd.some((x) => x.id === 'rev_new' && x.status === 'pending' && x.text === '新增内'), '打字产生修订后右栏必须立即出现该修订条目');
+assert.equal(afterAdd.find((x) => x.id === 'rev_old').status, 'pending', '未在文档出现的旧未决项仍保留');
+assert.ok(seen1.has('rev_new'));
+// 连续输入合并：同一 id 文本随文档增长更新
+const runsB = [{ id: 'rev_new', kind: 'insert', author: 'Zhou Michael', createdAt: '2026-12-31T00:00:00Z', from: 2, to: 7 }];
+const afterMore = reviewSync.mergeSuggestions(afterAdd, runsB, '正文新增内容继续', seen1);
+assert.equal(afterMore.filter((x) => x.id === 'rev_new').length, 1, '连续输入不得产生重复修订条目');
+assert.equal(afterMore.find((x) => x.id === 'rev_new').text, '新增内容继', '连续输入的修订文本需实时更新');
+// 接受/拒绝/撤销后标记消失：曾出现过的 pending 项被移除
+const afterResolve = reviewSync.mergeSuggestions(afterMore, [], '正文', seen1);
+assert.ok(!afterResolve.some((x) => x.id === 'rev_new' && x.status === 'pending'), '标记消失后未决项应被移除');
+// 已处理的历史项保留
+const hist = [{ id: 'h1', kind: 'insert', text: 'x', status: 'accepted', createdAt: '2026-01-01T00:00:00Z' }];
+assert.equal(reviewSync.mergeSuggestions(hist, [], '正文', new Set()).length, 1, '已接受/拒绝的历史项保留');
+
+// 22.2 锚点重复文本漂移：至少补重复文本场景测试（已知限制记入技术债）
+const dupFlat = '重复片段甲重复片段乙重复片段丙';
+const dupAnchor = anchorMod.anchorForRange(dupFlat, 4, 8, 4);
+assert.equal(anchorMod.locateAnchor(dupFlat, dupAnchor, '乙').from, 9, '带唯一中段文本时应定位到唯一匹配');
+const dupAnchor2 = anchorMod.anchorForRange(dupFlat, 4, 8, 2);
+const dupLoc = anchorMod.locateAnchor(dupFlat, dupAnchor2, '甲');
+assert.ok(dupLoc && dupLoc.from >= 0, '重复文本锚点应给出确定位置（可能为首个匹配，属已知漂移限制）');
+assert.equal(anchorMod.locateAnchor('完全不同', { before: '重复片段', after: '重复片段' }, '甲'), null, '上下文完全找不到时返回 null 由调用方兜底');
+
+// 22.3 静态约束：v0.1.4 关键修复都在位
+const editorSrc2 = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+assert.ok(editorSrc2.includes('mergeSuggestions(prev, runs, flatText, seen)'), 'EditorPage 必须从文档标记实时同步修订列表');
+assert.ok(editorSrc2.includes("transaction.getMeta('typdocRevision')") === false, '不得再依赖 onTransaction 读不到的追加事务 meta');
+// 快捷键 effect 必须在 deleteComment 之外（v0.1.2 awk 搬运曾把它塞进 deleteComment 函数体导致快捷键只在删批注时才注册）
+const delStart = editorSrc2.indexOf('const deleteComment = useCallback(');
+const delClose = editorSrc2.indexOf('\n  );\n', delStart);
+const delBlock = editorSrc2.slice(delStart, delClose);
+assert.ok(delBlock.includes("onNotify('已删除批注并清除正文高亮')"), 'deleteComment 函数体应完整');
+assert.ok(!delBlock.includes('useEffect('), '快捷键 effect 不得嵌在 deleteComment 体内');
+assert.ok(!delBlock.includes('window.addEventListener'), '快捷键监听不得嵌在 deleteComment 体内');
+const keydownIdx = editorSrc2.indexOf("window.addEventListener('keydown', onKey)");
+assert.ok(keydownIdx > delClose, '快捷键 effect 必须位于 deleteComment 定义结束之后');
+assert.ok(editorSrc2.includes("window.addEventListener('keydown', onKey)"), '快捷键监听必须存在');
+assert.ok(editorSrc2.includes('onLocateSuggestion={locateSuggestionItem}'), '审阅面板需支持点击条目定位正文');
+assert.ok(/if \(mode === 'review'\) setSideTab/.test(editorSrc2), '进入审阅模式应自动切到审阅页签');
+
+const sidePanelSrc2 = readFileSync(fileURLToPath(new URL('../src/components/EditorSidePanels.tsx', import.meta.url)), 'utf8');
+assert.ok(sidePanelSrc2.includes('onLocateSuggestion'), 'SidePanel 需支持修订定位');
+assert.ok(sidePanelSrc2.includes('点击定位到修订位置'), '修订卡片需可点击定位');
+
+// 草稿：忽略标记/管理命令/启动文件直达
+const draftsRs2 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/drafts.rs', import.meta.url)), 'utf8');
+for (const token of ['dismissed', 'list_all_drafts', 'dismiss_draft', 'dismiss_all_drafts', 'delete_all_drafts', 'ignored', 'is_draft_ignored']) {
+  assert.ok(draftsRs2.includes(token), `drafts.rs 缺少草稿治理逻辑：${token}`);
+}
+const libRs2 = readFileSync(fileURLToPath(new URL('../src-tauri/src/lib.rs', import.meta.url)), 'utf8');
+for (const token of ['startup_file_from_args', 'take_startup_file', '.setup(', 'dismiss_all_drafts', 'delete_all_drafts']) {
+  assert.ok(libRs2.includes(token), `lib.rs 缺少启动文件/草稿命令注册：${token}`);
+}
+assert.ok(tauriConf.bundle.fileAssociations?.[0]?.ext?.includes('typz'), 'tauri.conf.json 需注册 .typz 文件关联');
+assert.ok(tauriConf.bundle.fileAssociations?.[0]?.ext?.includes('typ'), 'tauri.conf.json 需注册 .typ 文件关联');
+
+const appSrc2 = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
+for (const token of ['takeStartupFile', "view !== 'editor'", 'DraftsDialog', 'dismissAllDrafts', 'deleteAllDrafts', 'openDraftsManager']) {
+  assert.ok(appSrc2.includes(token), `App.tsx 缺少 v0.1.4 逻辑：${token}`);
+}
+const settingsSrc2 = readFileSync(fileURLToPath(new URL('../src/pages/SettingsPage.tsx', import.meta.url)), 'utf8');
+assert.ok(settingsSrc2.includes('onManageDrafts') && settingsSrc2.includes('草稿管理'), '选项页需提供草稿管理入口');
+
+// 按钮审计：假按钮必须禁用并带 tooltip
+const ribbonSrc2 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+for (const token of ['下标（尚未实现）', '上标（尚未实现）', '文本效果（尚未实现）', '字符边框（尚未实现）', '多级列表（尚未实现）', '排序（尚未实现）', '编辑标记（尚未实现）', '尚未实现：共享与协作']) {
+  assert.ok(ribbonSrc2.includes(token), `Ribbon 未实现按钮需禁用并标注：${token}`);
+}
+assert.ok(!ribbonSrc2.includes("onNotify('下标将在后续版本支持"), '不得保留点击只弹提示的假按钮');
+const startSrc2 = readFileSync(fileURLToPath(new URL('../src/pages/StartPage.tsx', import.meta.url)), 'utf8');
+assert.ok(/disabled title="尚未实现：模板库/.test(startSrc2), '开始页模板入口需禁用并提示尚未实现');
+const backstageSrc2 = readFileSync(fileURLToPath(new URL('../src/pages/BackstagePage.tsx', import.meta.url)), 'utf8');
+assert.ok(backstageSrc2.includes("item.key === 'newFromTemplate'") && backstageSrc2.includes("item.key === 'export'"), '文件页未实现入口需禁用');
+
+// 死代码与死样式清理
+assert.equal(existsSync(fileURLToPath(new URL('../src/components/Sidebar.tsx', import.meta.url))), false, 'Sidebar.tsx 应已删除');
+const globalCss2 = readFileSync(fileURLToPath(new URL('../src/styles/global.css', import.meta.url)), 'utf8');
+for (const dead of ['.sidebar {', '.brand {', '.nav-item {', '.sidebar-footer {']) {
+  assert.ok(!globalCss2.includes(dead), `global.css 仍含死样式：${dead}`);
+}
+// 文档落地
+for (const docPath of ['../docs/architecture-plan.md', '../docs/ui-borrowing.md', '../docs/button-audit.md']) {
+  const docText = readFileSync(fileURLToPath(new URL(docPath, import.meta.url)), 'utf8');
+  assert.ok(docText.length > 300, `${docPath} 内容不足`);
+}
+
+console.log('verify-core: 22/22 PASS (含 v0.1.2/v0.1.3 回归、审阅实时同步、草稿/双击直达、按钮审计与清理断言)');

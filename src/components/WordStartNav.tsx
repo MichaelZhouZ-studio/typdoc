@@ -1,4 +1,4 @@
-import type { View } from './Sidebar';
+export type View = 'start' | 'options' | 'about' | 'editor';
 import { WordIcon, type WordIconName } from './FluentIcons';
 
 interface WordStartNavProps {

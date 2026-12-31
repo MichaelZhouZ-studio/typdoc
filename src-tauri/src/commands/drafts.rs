@@ -28,6 +28,8 @@ pub struct DraftInfo {
     pub title: String,
     pub modified_at: String,
     pub path: String,
+    /// 用户点过「稍后处理」后被持久忽略：不再在启动时弹恢复框，但仍在草稿管理中可见。
+    pub ignored: bool,
 }
 
 pub(crate) fn drafts_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -57,6 +59,26 @@ pub(crate) fn draft_dir(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
 
 fn draft_archive_path(dir: &Path) -> PathBuf {
     dir.join("draft.typz")
+}
+
+/// 「稍后处理」持久忽略标记文件：dismissed 存在时启动不再提示该草稿。
+fn draft_ignore_marker(dir: &Path) -> PathBuf {
+    dir.join("dismissed")
+}
+
+pub(crate) fn is_draft_ignored(dir: &Path) -> bool {
+    draft_ignore_marker(dir).exists()
+}
+
+fn set_draft_ignored(dir: &Path, ignored: bool) -> Result<(), String> {
+    let marker = draft_ignore_marker(dir);
+    if ignored {
+        fs::write(&marker, b"ignored").map_err(|e| format!("标记忽略草稿失败: {e}"))
+    } else if marker.exists() {
+        fs::remove_file(&marker).map_err(|e| format!("清除草稿忽略标记失败: {e}"))
+    } else {
+        Ok(())
+    }
 }
 
 pub(crate) fn read_draft_meta(dir: &Path) -> Option<DraftMeta> {
@@ -344,26 +366,89 @@ pub(crate) fn commit_document_as(
     Ok(updated)
 }
 
-#[tauri::command]
-pub fn list_recoverable_drafts(app: AppHandle) -> Result<Vec<DraftInfo>, String> {
+fn collect_drafts(app: &AppHandle, include_ignored: bool) -> Result<Vec<DraftInfo>, String> {
     let mut out = Vec::new();
-    for entry in fs::read_dir(drafts_dir(&app)?).map_err(|e| format!("读取草稿目录失败: {e}"))? {
+    for entry in fs::read_dir(drafts_dir(app)?).map_err(|e| format!("读取草稿目录失败: {e}"))? {
         let entry = entry.map_err(|e| format!("读取草稿失败: {e}"))?;
         if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
         }
         let dir = entry.path();
+        let ignored = is_draft_ignored(&dir);
+        if ignored && !include_ignored {
+            continue;
+        }
         if let Some(meta) = read_draft_meta(&dir) {
             out.push(DraftInfo {
                 id: meta.id,
                 title: meta.title,
                 modified_at: meta.modified_at,
                 path: draft_archive_path(&dir).to_string_lossy().into_owned(),
+                ignored,
             });
         }
     }
     out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
     Ok(out)
+}
+
+/// 启动时可提示恢复的草稿（排除已点过「稍后处理」被持久忽略的）。
+#[tauri::command]
+pub fn list_recoverable_drafts(app: AppHandle) -> Result<Vec<DraftInfo>, String> {
+    collect_drafts(&app, false)
+}
+
+/// 草稿管理：列出全部暂存草稿（包括被忽略的）。
+#[tauri::command]
+pub fn list_all_drafts(app: AppHandle) -> Result<Vec<DraftInfo>, String> {
+    collect_drafts(&app, true)
+}
+
+/// 「稍后处理」：持久忽略指定草稿，后续启动不再弹恢复框。
+#[tauri::command]
+pub fn dismiss_draft(app: AppHandle, draft_id: String) -> Result<(), String> {
+    let dir = draft_dir(&app, &draft_id)?;
+    if dir.exists() {
+        set_draft_ignored(&dir, true)?;
+    }
+    Ok(())
+}
+
+/// 「稍后处理」全部：持久忽略当前所有待恢复草稿。
+#[tauri::command]
+pub fn dismiss_all_drafts(app: AppHandle) -> Result<(), String> {
+    for entry in fs::read_dir(drafts_dir(&app)?).map_err(|e| format!("读取草稿目录失败: {e}"))? {
+        let entry = entry.map_err(|e| format!("读取草稿失败: {e}"))?;
+        let dir = entry.path();
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) && dir.join("draft.json").exists() {
+            let _ = set_draft_ignored(&dir, true);
+        }
+    }
+    Ok(())
+}
+
+/// 草稿管理：清空全部暂存草稿（含已忽略的）。
+#[tauri::command]
+pub fn delete_all_drafts(app: AppHandle, state: State<'_, AppState>) -> Result<u32, String> {
+    let mut removed = 0u32;
+    let mut markers: Vec<String> = Vec::new();
+    for entry in fs::read_dir(drafts_dir(&app)?).map_err(|e| format!("读取草稿目录失败: {e}"))? {
+        let entry = entry.map_err(|e| format!("读取草稿失败: {e}"))?;
+        let dir = entry.path();
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        markers.push(draft_archive_path(&dir).to_string_lossy().into_owned());
+        if fs::remove_dir_all(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    if let Ok(mut map) = state.typz_work_dirs.lock() {
+        for m in markers {
+            map.remove(&m);
+        }
+    }
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -374,6 +459,8 @@ pub fn open_draft(
 ) -> Result<DocumentFile, String> {
     let dir = draft_dir(&app, &draft_id)?;
     let meta = read_draft_meta(&dir).ok_or_else(|| "草稿不存在或已损坏".to_string())?;
+    // 恢复草稿时清除忽略标记，之后若再次异常退出仍可正常提示恢复
+    let _ = set_draft_ignored(&dir, false);
     let doc = draft_document(&dir, &meta)?;
     state
         .typz_work_dirs
@@ -400,4 +487,24 @@ pub fn delete_draft(
         .map_err(|_| "内部状态锁失败".to_string())?
         .remove(&marker);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignore_marker_roundtrip_and_validation() {
+        let dir = std::env::temp_dir().join(format!("typdoc-draft-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!is_draft_ignored(&dir), "新建草稿默认不忽略");
+        set_draft_ignored(&dir, true).unwrap();
+        assert!(is_draft_ignored(&dir), "稍后处理后应写入 ignored 标记");
+        set_draft_ignored(&dir, false).unwrap();
+        assert!(!is_draft_ignored(&dir), "恢复草稿后应清除 ignored 标记");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(validate_draft_id("../escape").is_err(), "草稿 ID 必须防路径穿越");
+        assert!(validate_draft_id("d1_123_0").is_ok());
+    }
 }

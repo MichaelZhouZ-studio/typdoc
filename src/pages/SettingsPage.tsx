@@ -21,6 +21,7 @@ interface SettingsPageProps {
   onApplyToCurrent: (draft: Settings) => void;
   onClearRecent: () => void;
   onCleanupSnapshots: () => void;
+  onManageDrafts: () => void;
   onShowShortcuts: () => void;
   onShowNotice: () => void;
   onClose: () => void;
@@ -74,6 +75,7 @@ export function SettingsPage({
   onApplyToCurrent,
   onClearRecent,
   onCleanupSnapshots,
+  onManageDrafts,
   onShowShortcuts,
   onShowNotice,
   onClose,
@@ -275,6 +277,11 @@ export function SettingsPage({
               <Field label="本地快照清理">
                 <button type="button" className="btn" onClick={onCleanupSnapshots}>
                   清理全部旧快照
+                </button>
+              </Field>
+              <Field label="暂存草稿">
+                <button type="button" className="btn" onClick={onManageDrafts}>
+                  草稿管理（恢复 / 删除 / 清空历史草稿）
                 </button>
               </Field>
               <Field label="最近文件记录">

@@ -140,6 +140,7 @@ interface SidePanelProps {
   onLocateComment: (comment: CommentItem) => void;
   onAcceptSuggestion: (id: string) => void;
   onRejectSuggestion: (id: string) => void;
+  onLocateSuggestion: (suggestion: SuggestionItem) => void;
   onTypzHint: () => void;
   isTypz: boolean;
   snapshots: SnapshotInfo[];
@@ -181,6 +182,7 @@ export function SidePanel({
   onLocateComment,
   onAcceptSuggestion,
   onRejectSuggestion,
+  onLocateSuggestion,
   onTypzHint,
   isTypz,
   snapshots,
@@ -345,7 +347,17 @@ export function SidePanel({
               </div>
             ) : (
               pending.map((s) => (
-                <div key={s.id} className="panel-item revision-card">
+                <div
+                  key={s.id}
+                  className="panel-item revision-card"
+                  role="button"
+                  tabIndex={0}
+                  title="点击定位到修订位置"
+                  onClick={() => onLocateSuggestion(s)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onLocateSuggestion(s);
+                  }}
+                >
                   <div className="comment-meta">
                     <span className={`revision-kind is-${s.kind}`}>{s.kind === 'insert' ? '插入修订' : '删除修订'}</span>
                     <strong>{s.author ?? APP_AUTHOR}</strong>
@@ -353,8 +365,8 @@ export function SidePanel({
                   </div>
                   <div className={`revision-text is-${s.kind}`}>{s.text}</div>
                   <div className="panel-item-actions">
-                    <button type="button" className="btn primary" onClick={() => onAcceptSuggestion(s.id)}>接受</button>
-                    <button type="button" className="btn" onClick={() => onRejectSuggestion(s.id)}>拒绝</button>
+                    <button type="button" className="btn primary" onClick={(e) => { e.stopPropagation(); onAcceptSuggestion(s.id); }}>接受</button>
+                    <button type="button" className="btn" onClick={(e) => { e.stopPropagation(); onRejectSuggestion(s.id); }}>拒绝</button>
                   </div>
                 </div>
               ))

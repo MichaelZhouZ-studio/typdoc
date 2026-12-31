@@ -1,6 +1,6 @@
 [package]
 name = "typdoc"
-version = "0.1.3"
+version = "0.1.4"
 description = "TypDoc - Typst desktop word processor"
 authors = ["Z"]
 edition = "2021"

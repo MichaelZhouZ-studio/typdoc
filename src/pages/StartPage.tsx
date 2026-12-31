@@ -36,7 +36,7 @@ export function StartPage({
           <WordIcon name="chevronDown" size={16} />
           <h1>新建</h1>
         </div>
-        <button type="button" className="word-link-button" onClick={onNewBlank}>
+        <button type="button" className="word-link-button" disabled title="尚未实现：模板库（当前仅支持空白文档）">
           更多模板 <WordIcon name="arrowRight" size={14} />
         </button>
       </div>

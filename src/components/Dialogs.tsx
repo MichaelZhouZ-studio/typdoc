@@ -107,18 +107,19 @@ export function RecoveryDialog({
   drafts,
   onRestore,
   onDelete,
-  onClose,
+  onDismiss,
 }: {
   drafts: DraftInfo[];
   onRestore: (id: string) => void;
   onDelete: (id: string) => void;
-  onClose: () => void;
+  /** 稍后处理：持久忽略这些草稿，之后启动不再重复弹窗（仍可在选项 → 草稿管理中找回）。 */
+  onDismiss: () => void;
 }) {
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop">
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>发现未正常关闭的草稿</h3>
-        <p className="field-hint">上一次退出前存在未保存的暂存草稿，可选择恢复或删除。</p>
+        <p className="field-hint">上一次退出前存在未保存的暂存草稿，可选择恢复或删除；点「稍后处理」后不再提示这些草稿，可在 选项 → 草稿管理 中找回。</p>
         <ul>
           {drafts.map((d) => (
             <li key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -131,7 +132,59 @@ export function RecoveryDialog({
           ))}
         </ul>
         <div className="modal-foot">
-          <button type="button" className="btn" onClick={onClose}>稍后处理</button>
+          <button type="button" className="btn" onClick={onDismiss} title="不再提示这些草稿（可在选项 → 草稿管理中找回）">稍后处理（不再提示）</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 草稿管理：列出全部暂存草稿（含被忽略的），可恢复、单删或一键清空历史草稿。 */
+export function DraftsDialog({
+  drafts,
+  onRestore,
+  onDelete,
+  onClearAll,
+  onRefresh,
+  onClose,
+}: {
+  drafts: DraftInfo[];
+  onRestore: (id: string) => void;
+  onDelete: (id: string) => void;
+  onClearAll: () => void;
+  onRefresh: () => void;
+  onClose: () => void;
+}) {
+  const ignored = drafts.filter((d) => d.ignored).length;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+        <h3>草稿管理</h3>
+        <p className="field-hint">
+          暂存草稿位于应用缓存目录（未保存的「未命名 N」文档）。共 {drafts.length} 份，其中 {ignored} 份已设为不再提示。
+        </p>
+        {drafts.length === 0 ? (
+          <div className="empty-state" style={{ padding: 14 }}>暂无暂存草稿。</div>
+        ) : (
+          <ul style={{ maxHeight: 300, overflowY: 'auto', paddingLeft: 0, listStyle: 'none' }}>
+            {drafts.map((d) => (
+              <li key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+                <span style={{ flex: 1 }}>
+                  {d.title} · {formatDateTime(d.modifiedAt)}
+                  {d.ignored ? ' · 已忽略提示' : ''}
+                </span>
+                <button type="button" className="btn primary" onClick={() => onRestore(d.id)}>恢复</button>
+                <button type="button" className="btn" onClick={() => onDelete(d.id)}>删除</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" onClick={onClearAll} disabled={drafts.length === 0}>清空历史草稿</button>
+            <button type="button" className="btn" onClick={onRefresh}>刷新</button>
+          </div>
+          <button type="button" className="btn primary" onClick={onClose}>关闭</button>
         </div>
       </div>
     </div>

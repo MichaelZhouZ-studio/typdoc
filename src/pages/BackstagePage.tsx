@@ -68,10 +68,10 @@ export function BackstagePage(props: BackstagePageProps) {
   const isHomeLike = section === 'home' || section === 'new' || section === 'newFromTemplate';
 
   const handleAction = (key: BackstageSection) => {
+    if (key === 'newFromTemplate' || key === 'export') return; // 尚未实现：禁用入口
     onSectionChange(key);
     switch (key) {
       case 'new':
-      case 'newFromTemplate':
         props.onNewBlank();
         break;
       case 'open':
@@ -114,29 +114,39 @@ export function BackstagePage(props: BackstagePageProps) {
           <WordIcon name="back" size={18} />
         </button>
         <div className="word-backstage-items">
-          {PRIMARY.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`word-backstage-item${section === item.key ? ' active' : ''}`}
-              onClick={() => handleAction(item.key)}
-            >
-              <WordIcon name={item.icon} size={16} />
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {PRIMARY.map((item) => {
+            const disabled = item.key === 'newFromTemplate';
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`word-backstage-item${section === item.key ? ' active' : ''}`}
+                disabled={disabled}
+                title={disabled ? '尚未实现：模板库（可使用空白文档）' : item.key === 'share' ? '共享说明（TypDoc 仅本地处理，不支持云共享）' : item.label}
+                onClick={() => { if (!disabled) handleAction(item.key); }}
+              >
+                <WordIcon name={item.icon} size={16} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
           <div className="word-backstage-divider" />
-          {SECONDARY.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`word-backstage-item${section === item.key ? ' active' : ''}`}
-              onClick={() => handleAction(item.key)}
-            >
-              <WordIcon name={item.icon} size={16} />
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {SECONDARY.map((item) => {
+            const disabled = item.key === 'export';
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`word-backstage-item${section === item.key ? ' active' : ''}`}
+                disabled={disabled}
+                title={disabled ? '尚未实现：导出（可用「导出 PDF」「导出图片」）' : item.label}
+                onClick={() => { if (!disabled) handleAction(item.key); }}
+              >
+                <WordIcon name={item.icon} size={16} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="word-backstage-bottom">
           <button type="button" className="word-backstage-item" onClick={props.onAccount}>
