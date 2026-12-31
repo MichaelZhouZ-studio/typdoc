@@ -46,10 +46,11 @@
 | 页面数 > 12 | 编辑层仍完整；真实分页只铺前 12 页并提示「仅渲染前 12 页」 |
 | `compile_pages` 不可用（mock 适配器） | `pages=[]`，自动跳过底图，仅用 CSS 画布 |
 
-## 3. 验证与结果（v0.1.5 实测后回填）
+## 3. 验证与结果（v0.1.5 实测）
 
-- `cargo test --release`：新增 `compile_pages_returns_real_page_geometry`（A4 单页宽高约 595×842pt、两页文档返回 2 页且 SVG 含 `<svg`；截断上限有效）。
-- `verify-core.mjs`：真实分页层/校准几何/模式切换的静态与纯函数断言（`pageGeometry.ts`：`ptToPx`、`resolvePaperGeometry`、`buildPageFrames`）。
-- `verify-dom.mjs`：`PageRenderLayer` 渲染每页 SVG、页数指示、模式切换按钮存在。
-- 添加保存往返回归：真实渲染校准启用后，保存 `.typz` → 重开仍完整、不空白、无 `unclosed delimiter`（沿用并扩展既有往返测试）。
-- 实际构建后结果见 README 第 6 节与 CHANGELOG 0.1.5。
+- **Rust `cargo test --release` 16/16 PASS**：新增 `compile_pages_returns_real_page_geometry`（默认 A4 单页宽高约 595×842pt、SVG 含 `<svg`；120 段长文返回多页且 `pages.len() == min(page_count, 12)`；未闭合源码返回 `ok=false` 与真实诊断）。
+- **`verify-core.mjs` 23/23 PASS**：`pageGeometry` 纯函数断言（72pt=96px、A4 校准 794×1123、50% 缩放 397px、透明度夹紧 10–90、flipped/columns 解析）；功能节点序列化/反解析往返；保存后二次序列化括号闭合。
+- **`verify-dom.mjs` 107 项 PASS**：`PageRenderLayer` 在 underlay 模式输出 `opacity:0.45` 与真实页面尺寸 794×1123；pages 模式 `opacity:1` 且 50% 缩放输出 397px；无页时不渲染；`NavigationPanel` 页面缩略图渲染真实 SVG 并回退页码占位。
+- **构建**：`npm run build` PASS（315 modules）；`npm run tauri build` PASS（NSIS 13.71 MiB / MSI 19.90 MiB）；release exe 冒烟 `Responding=True`。
+- **保存往返回归**：原有 v0.1.2/v0.1.3 往返与括号校验断言全部保留通过（真实渲染校准不改变 `.typz` 模型与 sidecar 写入链路）。
+- 说明：本机自动化未启动 WebView 做像素级对齐测量，底图叠影与编辑层之间的逐字偏差需按 README V2 人工对照。

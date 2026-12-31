@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.1.4（草稿治理/双击直达编辑页/审阅右栏实时/按钮审计/架构与 UI 借鉴文档）**。
+界面不向普通用户暴露源码。**当前版本：v0.1.5（阶段 B 真实 Typst 渲染校准原型、液态玻璃皮肤、单实例热双击、公式/脚注/目录/引用等低风险功能点亮）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,17 @@
 
 ---
 
-## 1. v0.1.4 范围（当前）
+## 1. v0.1.5 范围（当前）
+
+承接 [`docs/architecture-plan.md`](docs/architecture-plan.md) 的 A/B/C 路线；功能覆盖见 [`docs/word-feature-coverage.md`](docs/word-feature-coverage.md)，阶段 B 原型见 [`docs/stage-b-prototype.md`](docs/stage-b-prototype.md)，玻璃 token 见 [`docs/ui-borrowing.md`](docs/ui-borrowing.md)。基线 `v0.1.4`。
+
+- **阶段 B 真实 Typst 渲染原型**：`compile_pages` 逐页输出真实 SVG 与页面 pt 几何；画布支持「底图叠影（真实页面垫在编辑覆盖层下方，可调透明度）/ 分页视图（只看真实渲染）/ 关闭」；编辑纸张尺寸与边距按真实页面校准；编译失败保留上次成功渲染；导航页面页签显示真实 SVG 缩略图。右侧「编译结果」面板保留不删。
+- **液态玻璃双色皮肤**：主题新增「液态玻璃·浅色 / 深色」，半透明表面 + `backdrop-filter` 模糊 + 高光描边 + 柔和阴影；与浅色/深色/跟随系统/经典蓝并存，重启首帧不闪。
+- **功能点亮（低风险）**：图片宽/题注/粘贴上传、链接对话框、行内公式、脚注、目录、分页符、交叉引用（标题标签）、参考文献基础；5 套文档主题预设；纸张/方向/页边距/分栏/首行缩进/段距布局映射；网格、缩略图、缩放按钮；静态帮助/快捷键/文档/反馈；第三方加载项仅留禁用入口。
+- **单实例热双击**：应用已运行时双击 `.typz/.typ` 转发到已有窗口直达编辑页并聚焦；坏文件回首页提示。
+- **测试**：`verify-core` 23/23、`verify-dom` 107 项、`cargo test` 16/16。
+
+## 1.1 v0.1.4 范围
 
 先输出方案再动手：架构纠偏见 [`docs/architecture-plan.md`](docs/architecture-plan.md)，UI 借鉴见 [`docs/ui-borrowing.md`](docs/ui-borrowing.md)，按钮审计见 [`docs/button-audit.md`](docs/button-audit.md)。基线 `v0.1.3`。
 
@@ -22,7 +32,7 @@
 - **清理**：删除 `Sidebar.tsx` 与 `.sidebar/.brand/.nav-item/.sidebar-footer` 死样式；`View` 类型迁入 `WordStartNav.tsx`。
 - **测试**：`verify-core.mjs` 22/22；新增 `scripts/verify-dom.mjs` 组件级渲染检查 58 项断言；`cargo test` 13/13。
 
-## 1.1 v0.1.3 范围
+## 1.2 v0.1.3 范围
 
 先读参考实现再收敛（对照见 [`docs/architecture-borrowing.md`](docs/architecture-borrowing.md)），回归保留 v0.1.2 全部修复。基线 `v0.1.2`。
 
@@ -32,7 +42,7 @@
 - **构建磁盘纪律**：`prebuild` 自动运行 `scripts/build-guard.mjs`（清理过期 `release/build/typdoc/<hash>` 仅留最新、检查可用空间低于阈值报错中止）；不再用 `node_modules` 目录联接（会导致 Tauri CLI 原生模块解析失败）。
 - **测试**：`verify-core.mjs` 21/21、`cargo test` 11/11。
 
-## 1.2 v0.1.2 修复轮范围
+## 1.3 v0.1.2 修复轮范围
 
 基线 `v0.1.1`（commit `24d2f7e`）；只修复缺陷并重做审阅/批注交互，不新增 Word 功能大类。已打新标签 `v0.1.2`，不覆盖 `v0.1.1`。
 
@@ -43,7 +53,7 @@
 - **P1-2 快捷键**：`Ctrl+N/O/S/P`、`Ctrl+Z/Y(Shift+Z)`、`Ctrl+B/I/U`、`Ctrl+F/H`、`Ctrl+1/2/3`（再按一次回正文）、`Ctrl+Alt+M` 新建批注、`Ctrl+Shift+E` 切换审阅/编辑；不拦截 `Ctrl+C/V/X`；输入法组合态与输入框内不误触；Ribbon tooltip 与快捷键清单（选项/帮助、Rust `get_shortcuts`）同步。
 - **回归**：`verify-core.mjs` 20/20；`cargo test` 10/10。
 
-## 1.3 v0.1.1 紧急修复范围
+## 1.4 v0.1.1 紧急修复范围
 
 只修回归与架构隐患，不新增功能；已打标签 `v0.1.0` 保持不变，新标签 `v0.1.1`。
 
@@ -182,30 +192,32 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.4）
+## 6. 构建与验收命令结果（v0.1.5）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run build` | PASS（prebuild 磁盘守卫 + tsc + vite build） |
-| `node scripts/verify-core.mjs` | PASS，22/22（新增审阅实时同步 `mergeSuggestions`、重复文本锚点、快捷键 effect 位置、草稿/启动/按钮审计/清理约束） |
-| `node scripts/verify-dom.mjs` | PASS，58 项断言（组件级渲染 Ribbon 分组/禁用态、右侧面板审阅/批注/诊断） |
+| `npm run build` | PASS（prebuild 磁盘守卫 + tsc + vite build，315 modules） |
+| `node scripts/verify-core.mjs` | PASS，23/23（v0.1.5 新增：阶段 B 页面几何/校准/透明度、功能节点序列化往返、设计预设与布局映射、玻璃主题/单实例/文档静态约束） |
+| `node scripts/verify-dom.mjs` | PASS，107 项断言（七页签 Ribbon 分组与点亮按钮、真实渲染层/缩略图渲染、侧栏审阅/批注/诊断） |
 | `cd src-tauri && cargo check` | PASS |
-| `cd src-tauri && cargo test --release` | PASS，13/13（新增草稿忽略标记往返、启动参数解析） |
-| `npm run tauri build` | PASS，NSIS + MSI 双包（含 `fileAssociations` 注册 `.typz/.typ`） |
+| `cd src-tauri && cargo test --release` | PASS，16/16（新增 `compile_pages_returns_real_page_geometry`、`v015_feature_nodes_compile_with_real_typst`、`save_image_data_writes_asset_and_rejects_bad_extension`） |
+| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 26.69s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.4"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.5"`、
 `decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`、
-`bundle.fileAssociations` 注册 `.typz`/`.typ`（描述使用 ASCII 以兼容 WiX 代码页 1252）。
-输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
+`bundle.fileAssociations` 注册 `.typz`/`.typ`。
+输出路径由 `CARGO_TARGET_DIR=C://typdoc-target` 决定：
 
-| 产物 | 路径 |
-|---|---|
-| 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` |
-| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.4_x64-setup.exe`（10.17 MiB） |
-| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.4_x64_en-US.msi`（14.35 MiB） |
+| 产物 | 路径 | 大小 |
+|---|---|---|
+| 免安装正式版 | `C://typdoc-target//release//typdoc.exe` | — |
+| **NSIS 安装包** | `C://typdoc-target//release//bundle//nsis//TypDoc_0.1.5_x64-setup.exe` | 13.71 MiB |
+| **MSI 安装包** | `C://typdoc-target//release//bundle//msi//TypDoc_0.1.5_x64_en-US.msi` | 19.90 MiB |
 
-> 正式版冒烟：无参数启动标题 `TypDoc`；带 `.typ` 路径参数启动标题 `_smoke.typ - TypDoc`（证明双击文件直达编辑页链路生效），进程 `Responding=True`。
-> 本次构建后 C 盘约 53.8GB 可用、D 盘约 4.8GB 可用。
+> 正式版冒烟：冷启动 `TypDoc`、`Responding=True`；带 `.typ` 参数冷启动标题 `_smoke.typ - TypDoc`；
+> 已运行时热双击 `.typ` → 仍只有 1 个进程，已有窗口标题变为 `_smoke.typ - TypDoc`（单实例转发生效）。
+> 坏 `.typz`（非 zip 文本）经单实例转发会回首页并提示「无法打开文件」。
+> 本次构建后 C 盘约 49.6GB 可用、D 盘约 4.8GB 可用。
 
 ---
 
@@ -257,7 +269,16 @@ C:\typdoc\
 
 ## 9. 人工验收步骤（建议顺序）
 
-### v0.1.4 人工验收（请按顺序先做前四项）
+### v0.1.5 人工验收（请按顺序先做前六项）
+
+V1. **液态玻璃皮肤切换 + 重启不闪**：文件 → 选项 → 外观与界面 → 选「液态玻璃·浅色」应用（再试「液态玻璃·深色」）→ Ribbon/标签行/导航/侧栏/状态栏出现半透明模糊与柔和阴影，画布背景有蓝紫青渐变光斑；关闭重开应用瞬间主题正确无白屏闪烁；切回浅色/深色/经典蓝/跟随系统仍是旧观感。
+V2. **阶段 B 画布按真实 Typst 渲染校准**：新建文档输入几段中文与标题 → 画布顶部出现「阶段 B 原型 · 真实 Typst 渲染校准 · N 页 · Xms · 画布几何已按真实页面校准」细条；视图 → 真实渲染可选「底图叠影 / 分页视图 / 关闭底图」并拖透明度滑块；分页视图中页面为 Typst 真实排版；导航面板「页面」页签出现真实页面 SVG 缩略图，点击可跳页；在「底图叠影」下可对比编辑文字与真实排版的差异；右侧「编译结果」面板仍在。
+V3. **Word 七选项卡布局与点亮功能**：依次查看 开始/插入/设计/布局/引用/审阅/视图/帮助：插入页签有表格/图片/公式/脚注/链接/交叉引用/目录/分页符/参考文献与禁用的加载项入口；设计页签 5 套文档主题点击后预览标题颜色变化；布局页签切 A4/B5/横向/2栏/页边距，预览页面尺寸与分栏变化；引用页签插入目录/脚注/交叉引用/参考文献；视图页签网格/缩放/真实渲染；帮助页签打开帮助与快捷键、文档/反馈链接；表格增删行列、图片宽度/题注/粘贴图片、链接对话框均可用。
+V4. **保存 `.typz` 往返完整**：输入多段中文 + 标题 + 加粗 + 图片（带题注与宽度）+ 3×3 表格 + 公式 + 脚注 + 目录 → `Ctrl+S` 保存 `.typz` → 关闭 → 重开：内容完整、画布不空白、无 `unclosed delimiter`，预览成功；`main.typ` 中公式为 `$...$`、脚注 `#footnote[...]`、题注 `#figure(image(...), caption: [...])`、`#outline()`。
+V5. **冷/热双击直达**：关闭应用后双击 `.typz/.typ` → 直达编辑页（标题 `文件名 - TypDoc`）；应用已运行时再次双击另一个文件 → 不出现第二个窗口/进程，已有窗口聚焦并切换到新文件；双击损坏文件 → 回首页并提示「无法打开文件」。
+V6. **审阅右栏实时回归**：`Ctrl+Shift+E` 开启修订 → 打字/删字 → 右侧「审阅」立即出现插入/删除修订卡片，点击定位正文；逐条/全部接受拒绝生效；`Ctrl+Alt+M` 新建批注保存/定位/删除；保存 `.typz` 重开后修订与批注仍在。
+
+### v0.1.4 人工验收（回归抽测）
 
 W1. **双击直达**：在资源管理器中双击一个 `.typz`（或 `.typ`）文件（安装 v0.1.4 后或直接拖到 exe 上）→ 应直接进入编辑页并显示文档内容，窗口标题为 `文件名 - TypDoc`，**不弹草稿恢复框**；若文件损坏应回首页并出现失败提示。
 W2. **审阅右栏实时**：新建文档 → `Ctrl+Shift+E` 或切「审阅」→ 右栏自动切到「审阅」页签 → 直接输入几个字，右侧立即出现「插入修订」卡片（带修订文本、作者、时间）→ 点卡片正文定位到对应文字；选中文字按 Delete，出现「删除修订」卡片 → 点「接受」/「拒绝」逐条生效；再试「全部接受」「全部拒绝」；再测 `Ctrl+Alt+M` 新建批注、卡片保存/定位/删除与 `Ctrl+S/Z/B/I` 等快捷键（v0.1.2 曾被嵌错导致失效）。
@@ -288,7 +309,7 @@ A10. **边界不丢包**：分别测试空文档、仅一个标题、仅一张�
 
 ### v0.1.1 及之前回归（可抽测）
 
-1. **安装**：运行 `TypDoc_0.1.4_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
+1. **安装**：运行 `TypDoc_0.1.5_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
 2. **测试 4 回归**：选项 → 常规 → 「新建文档默认中文字体」等线改宋体 → 点「确定」→
    检查标签不竖排、无横向滚动条 → 关闭重开 → 新建空白文档 → 确认生成源码含 `"SimSun"` 且页面不崩。
 3. **主题与防闪烁**：切深色 / 经典蓝 / 跟随系统，改 Windows 深色模式验证实时响应；关闭重开确认不闪浅色。

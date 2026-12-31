@@ -2,6 +2,29 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.5 (2026-12-31)
+
+承接 `docs/architecture-plan.md` A/B/C 路线：阶段 A 收尾 + 阶段 B 真实渲染原型 + 液态玻璃皮肤 + 单实例热双击 + 低风险功能点亮。基线 `v0.1.4`（`aaee287`）。
+
+### Added
+- **阶段 B 真实 Typst 渲染原型**：Rust `compile_pages`（`typst_svg::svg(page)` 逐页 SVG + 真实页面 pt 几何，最多 12 页并返回 `truncated`）；前端 `PageRenderLayer` 支持「底图叠影 / 分页视图 / 关闭」三模式与 10–90% 透明度；`.paper` 宽度/最小高度/内边距改为按真实编译页面 + preamble 边距校准（失败保留上次成功渲染与几何）；阶段 B 状态条与状态栏模式切换；右侧「预览」页签更名「编译结果」并保留；导航「页面」页签显示真实 SVG 缩略图并点击跳页。详见 `docs/stage-b-prototype.md`。
+- **液态玻璃双色皮肤**：`glass-light` / `glass-dark` 加入主题系统（`THEME_OPTIONS`），新增 `--glass-surface / --glass-border / --glass-shadow / --glass-blur / --glass-tint-*` token；`backdrop-filter` 模糊应用于 Ribbon、标签行、开始导航、侧栏、状态栏、审阅细条、标尺与文件页导航；首帧防闪烁沿用 `index.html` 预应用。
+- **低风险功能点亮**（见 `docs/word-feature-coverage.md`）：
+  - 插入：图片宽度 25/50/75/100%、图片题注（`#figure(image(...), caption: [...])`）、Ctrl+V 粘贴图片（`save_image_data` 写入 assets/）、链接对话框（替换 `window.prompt`）、行内公式（`$...$`，含公式时自动把内嵌 `New Computer Modern Math` 追加进 font 链，`typst-kit` 启用 `embed-fonts`）、脚注（`#footnote[...]`）、目录（`#outline()`）、分页符（`#pagebreak()`）、交叉引用（标题自动标签 `<h-N>` + `@h-N`，含引用时自动 `#set heading(numbering: "1.")`）、参考文献基础块（`= 参考文献` + 编号条目）。
+  - 设计：5 套文档主题预设（经典蓝/水墨/松石绿/朱砂/紫藤）写入 `#show heading: set text(fill: ...)` 与 `#show link: ...`。
+  - 布局：纸张 A4/B5/Letter、横向（`flipped: true`）、页边距、分栏（1/2/3）、首行缩进 0/2em、段距 0.8/1.2em，映射到 `#set page(...)` / `#set par(...)`。
+  - 视图：页面缩略图、网格线开关、缩放 +/-/100%、真实渲染三模式与透明度滑块。
+  - 帮助：静态帮助 + 快捷键（加载自 `get_shortcuts`）+ 项目文档/反馈链接（`openInShell`）。
+  - 加载项：OfficePLUS / AxMath / PDF 工具箱仅保留禁用入口，不做功能、不留假动作。
+- **热双击单实例**：接入 `tauri-plugin-single-instance`，第二实例的参数经 `typdoc-open-file-request` 转发给已有窗口并聚焦；前端监听后直接打开到编辑页；坏文件回首页并提示。
+- **文档**：新增 `docs/word-feature-coverage.md`、`docs/stage-b-prototype.md`；更新 `docs/ui-borrowing.md`（玻璃 token）；`NOTICE.md` 登记视觉借鉴与单实例插件。
+- **测试**：`verify-core.mjs` 23/23（阶段 B 几何、功能节点往返、设计/布局映射、玻璃/单实例/文档静态断言）；`verify-dom.mjs` 107 项（七页签 Ribbon、真实渲染层/缩略图渲染）；Rust 16/16（`compile_pages` 页面几何与截断、功能节点真实 Typst 编译、`save_image_data`）。
+
+### Fixed
+- 设置/布局的 `b5` / `letter` 纸张名映射为 Typst 合法值 `iso-b5` / `us-letter`（此前直接写入会编译失败）。
+- 图片题注序列化为 `#figure(image(...), ...)`（Typst 代码模式嵌套调用不能带 `#`），并支持反解析。
+- 数学公式：启用 `typst-kit` 内嵌字体，含公式文档自动追加 `New Computer Modern Math`。
+
 ## 0.1.4 (2026-12-31)
 
 修复阻断缺陷（草稿弹窗/双击直达/审阅右栏/按钮审计），输出架构纠偏与 UI 借鉴文档，清理死代码。基线 `v0.1.3`（`71abc1c`）。
