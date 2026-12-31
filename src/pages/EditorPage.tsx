@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/core';
+import { listen } from '@tauri-apps/api/event';
 import { Ribbon } from '../components/Ribbon';
 import type { EditMode, RibbonTab } from '../components/Ribbon';
+import { UpdateDialog } from '../components/UpdateDialog';
+import { checkUpdate, type UpdaterApi } from '../services/updaterSources';
 import { FindReplacePanel } from '../components/FindReplacePanel';
 import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
@@ -268,6 +271,9 @@ export function EditorPage({
   const snapshotsKey = doc.isDraft ? (doc.assetsDir ?? doc.path) : doc.path;
   const [dirty, setDirty] = useState(false);
   const [saveStatus, setSaveStatus] = useState('已保存');
+  // v0.1.10 应用内更新：弹窗开关 + 弹窗内锁源（不写选项页）
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [updateLockedSource, setUpdateLockedSource] = useState<string | null>(null);
   const [previewSvg, setPreviewSvg] = useState<string | null>(null);
   const [compileErrors, setCompileErrors] = useState<string[]>([]);
   const [compileWarnings, setCompileWarnings] = useState<string[]>([]);
@@ -721,6 +727,63 @@ export function EditorPage({
     }, Math.max(10, settings.autoSaveIntervalSec) * 1000);
     return () => window.clearInterval(id);
   }, [settings.autoSave, settings.autoSaveIntervalSec, dirty, doSave]);
+
+  // ---------------- v0.1.10 应用内更新（P0-1/P0-2/P0-3） ----------------
+  const updaterApi = useMemo<UpdaterApi>(
+    () => ({
+      checkSource: (endpoint, mirrorPrefix, timeoutSecs) =>
+        bridge.updaterCheckSource(endpoint, mirrorPrefix, timeoutSecs),
+      install: () => bridge.updaterInstall(),
+      openManualPage: (url) => bridge.openInShell(url),
+    }),
+    [],
+  );
+
+  // 启动静默检查：延迟 3s、超时受 Rust 侧上限约束、不弹窗不打断编辑；
+  // 有新版本时仅通知栏提示一次，手动升级走「帮助 → 检查更新」。
+  const silentUpdateCheckDone = useRef(false);
+  useEffect(() => {
+    if (silentUpdateCheckDone.current) return;
+    silentUpdateCheckDone.current = true;
+    const timer = window.setTimeout(() => {
+      void checkUpdate(updaterApi)
+        .then((outcome) => {
+          if (outcome.status === 'available') {
+            onNotify(`发现新版本 ${outcome.version}，可在「帮助 → 检查更新」中升级`);
+          }
+        })
+        .catch(() => {
+          // 静默检查失败不打扰用户
+        });
+    }, 3000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 下载进度事件订阅（注入 UpdateDialog，测试/SSR 下可缺省）
+  const subscribeUpdateProgress = useCallback(
+    (cb: (p: { received: number; total: number; done: boolean }) => void) => {
+      let unlisten: (() => void) | undefined;
+      void listen('typdoc-updater-progress', (event) => {
+        cb(event.payload as { received: number; total: number; done: boolean });
+      }).then((fn) => {
+        unlisten = fn;
+      });
+      return () => unlisten?.();
+    },
+    [],
+  );
+
+  // 安装前纪律：有未保存修改先保存（沿用「关闭询问」纪律，不静默丢内容）
+  const handleUpdateInstall = useCallback(
+    async (_version: string, _sourceId: string) => {
+      if (dirty) {
+        onNotify('安装更新前先保存文档…');
+        await doSave();
+      }
+    },
+    [dirty, doSave, onNotify],
+  );
 
   const jumpToText = useCallback((needle: string) => {
     const editor = editorRef.current;
@@ -1689,6 +1752,7 @@ export function EditorPage({
         onOpenHelp={() => setDialog('help')}
         onOpenShortcuts={() => setDialog('shortcuts')}
         onOpenDocs={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc#readme').catch(() => onNotify('无法打开外部浏览器'))}
+        onCheckUpdate={() => setUpdateDialogOpen(true)}
         onOpenFeedback={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc/issues').catch(() => onNotify('无法打开外部浏览器'))}
         customStyles={customStyles}
         onApplyStyle={applyStyle}
@@ -1926,6 +1990,17 @@ export function EditorPage({
           onReplaceOne={replaceOne}
           onReplaceAll={replaceAll}
           onClose={() => setFindOpen(false)}
+        />
+      )}
+
+      {updateDialogOpen && (
+        <UpdateDialog
+          api={updaterApi}
+          lockedSource={updateLockedSource}
+          onLockedSourceChange={setUpdateLockedSource}
+          onInstallAccepted={handleUpdateInstall}
+          subscribeProgress={subscribeUpdateProgress}
+          onClose={() => setUpdateDialogOpen(false)}
         />
       )}
 

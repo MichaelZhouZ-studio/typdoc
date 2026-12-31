@@ -54,7 +54,10 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        // v0.1.10 应用内更新：tauri-plugin-updater（minisign 验签 + 静态更新清单）
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
+        .manage(commands::updater::UpdaterState::default())
         .setup(|app| {
             if let Some(file) = startup_file_from_args(std::env::args()) {
                 let state = app.state::<AppState>();
@@ -111,6 +114,8 @@ pub fn run() {
             commands::typst_engine::prepare_print_pdf,
             commands::typst_engine::open_in_shell,
             commands::typst_engine::typst_compile_smoke,
+            commands::updater::typdoc_updater_check_source,
+            commands::updater::typdoc_updater_install,
             confirm_close,
             take_startup_file,
             take_pending_open,

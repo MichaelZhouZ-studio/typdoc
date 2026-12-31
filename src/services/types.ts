@@ -244,4 +244,18 @@ export interface TypDocBridge {
   cleanupSnapshots(docKey?: string | null): Promise<number>;
   /** 基于 Typst PDF 导出生成系统打印用的 PDF 路径。 */
   preparePrintPdf(source: string, assetsDir?: string | null): Promise<string>;
+  /** v0.1.10 应用内更新：对单一更新源检查（多源回退/锁源编排在前端 updaterSources.ts）。 */
+  updaterCheckSource(endpoint: string, mirrorPrefix: string | null, timeoutSecs: number): Promise<UpdaterCheckResult>;
+  /** v0.1.10 应用内更新：下载并安装已检查到的更新（下载/验签失败抛错，前端换源重试）。 */
+  updaterInstall(): Promise<void>;
+}
+
+/** 单源更新检查结果（对应 Rust `typdoc_updater_check_source`）。 */
+export interface UpdaterCheckResult {
+  updateAvailable: boolean;
+  currentVersion: string;
+  version?: string | null;
+  notes?: string | null;
+  sourceUsed: string;
+  error?: string | null;
 }

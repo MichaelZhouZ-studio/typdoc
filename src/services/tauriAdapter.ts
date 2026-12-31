@@ -11,6 +11,7 @@ import type {
   SnapshotContent,
   SnapshotInfo,
   TypDocBridge,
+  UpdaterCheckResult,
 } from './types';
 
 /** 对接 src-tauri/src/commands/ 中注册的原生命令。 */
@@ -70,5 +71,12 @@ export function createTauriAdapter(): TypDocBridge {
     cleanupSnapshots: (docKey = null) => invoke<number>('cleanup_snapshots', { docKey }),
     preparePrintPdf: (source, assetsDir = null) =>
       invoke<string>('prepare_print_pdf', { source, assetsDir }),
+    updaterCheckSource: (endpoint, mirrorPrefix, timeoutSecs) =>
+      invoke<UpdaterCheckResult>('typdoc_updater_check_source', {
+        endpoint,
+        mirrorPrefix,
+        timeoutSecs,
+      }),
+    updaterInstall: () => invoke<void>('typdoc_updater_install'),
   };
 }

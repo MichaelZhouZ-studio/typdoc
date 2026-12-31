@@ -4,6 +4,7 @@
  */
 import {
   AddFilled,
+  ArrowClockwiseRegular,
   ArrowExportRegular,
   ArrowLeftRegular,
   ArrowMaximizeRegular,
@@ -96,6 +97,7 @@ export const WordIcons = {
   chevronRight: ChevronRightRegular,
   chevronUp: ChevronUpRegular,
   search: SearchRegular,
+  refresh: ArrowClockwiseRegular,
   paste: ClipboardPasteFilled,
   cut: CutRegular,
   copy: CopyRegular,

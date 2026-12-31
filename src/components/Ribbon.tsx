@@ -110,6 +110,8 @@ interface RibbonProps {
   onOpenShortcuts: () => void;
   onOpenFeedback: () => void;
   onOpenDocs: () => void;
+  /** v0.1.10 应用内更新：帮助页签手动检查更新入口 */
+  onCheckUpdate: () => void;
   /** v0.1.6 截图 UI 复刻：样式库 / 页眉页脚 / 文本框 / 页面设置 / 目录 */
   customStyles: StyleDef[];
   onApplyStyle: (id: string) => void;
@@ -1082,6 +1084,7 @@ export function Ribbon(props: RibbonProps) {
               <WIconButton icon="select" label="快捷键" title="快捷键速查" onClick={props.onOpenShortcuts} small />
               <WIconButton icon="openExternal" label="项目文档" title="在浏览器中打开项目 README" onClick={props.onOpenDocs} small />
               <WIconButton icon="comment" label="反馈问题" title="在 GitHub 提交反馈" onClick={props.onOpenFeedback} small />
+              <WIconButton icon="refresh" label="检查更新" title="检查 TypDoc 新版本（应用内更新，多源自动回退）" onClick={props.onCheckUpdate} small />
             </div>
           </WGroup>
         )}

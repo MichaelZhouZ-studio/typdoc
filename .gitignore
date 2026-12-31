@@ -5,6 +5,7 @@ src-tauri/target/
 target/
 *.exe
 *.msi
+*.sig
 *.nsis
 *.appimage
 *.deb
