@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { buildSync } from 'esbuild';
 import { createRequire } from 'node:module';
-import { writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -180,4 +180,50 @@ const complexParsed = model.parseTypstToModel(complexTyp);
 assert.equal(complexParsed.doc.content[0].type, 'verbatimBlock');
 assert.equal(complexParsed.doc.content[0].attrs.source, complexTyp.trim());
 
-console.log('verify-core: 12/12 PASS');
+// 13. 字体规范化：不存在的首选/回退字体不得进入 Typst font 元组；默认设置必须为 DengXian
+const fontsMod = loadTS('../src/services/fonts.ts');
+const defaultsMod = loadTS('../src/services/defaults.ts');
+const installedFonts = ['DengXian', 'SimSun', 'Noto Serif SC', 'Microsoft YaHei'];
+assert.equal(defaultsMod.DEFAULT_SETTINGS.defaultFont, 'DengXian');
+assert.equal(fontsMod.sanitizeDefaultFont('Noto Serif CJK SC', installedFonts), 'DengXian');
+assert.equal(fontsMod.sanitizeDefaultFont('不存在的字体', installedFonts), 'DengXian');
+assert.deepEqual(fontsMod.resolveFontChain('Noto Serif CJK SC', installedFonts), ['Noto Serif SC', 'DengXian', 'SimSun']);
+const fontTyp = model.preambleFromSettings({ ...defaultsMod.DEFAULT_SETTINGS, defaultFont: 'Noto Serif CJK SC' }, '字体测试', installedFonts).join('\n');
+assert.ok(fontTyp.includes('font: ("Noto Serif SC", "DengXian", "SimSun")'), '字体元组应按回退链只包含真实字体: ' + fontTyp);
+assert.ok(!fontTyp.includes('Noto Serif CJK SC'), '不存在的字体不得传给 Typst');
+const oldDocPreamble = [
+  '#import "@preview/pointless-size:0.1.3": zh, zihao',
+  '#set text(',
+  '  font: ("Noto Serif CJK SC", "SimSun"),',
+  '  size: zh(5),',
+  ')',
+];
+const cleaned = model.sanitizePreambleFonts(oldDocPreamble, installedFonts);
+assert.ok(cleaned.join('\n').includes('font: ("Noto Serif SC", "DengXian", "SimSun")'));
+assert.ok(!cleaned.join('\n').includes('Noto Serif CJK SC'));
+assert.equal(model.documentTypographyFromPreamble(cleaned, defaultsMod.DEFAULT_SETTINGS, installedFonts).font, 'Noto Serif SC');
+
+// 14. 布局结构约束：编辑视图不得再渲染空 .main；三栏容器与关键样式必须存在且不可被挤没
+const appSrc = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
+assert.ok(!appSrc.includes('<main className="main">'), '编辑视图不得无条件渲染空 .main（v0.1.0 布局塌陷根因）');
+assert.ok(appSrc.includes("view !== 'backstage' && view !== 'editor' &&"), 'main 只应在开始/选项/关于视图渲染');
+assert.ok(appSrc.includes('editor-mount'), '编辑页应通过 editor-mount 占满剩余空间');
+const editorSrc = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+for (const token of ['editor-workspace', 'canvas-column', 'canvas-scroll', 'className="paper"', '<NavigationPanel', '<SidePanel']) {
+  assert.ok(editorSrc.includes(token), `主工作区缺少结构：${token}`);
+}
+const wordCss = readFileSync(fileURLToPath(new URL('../src/styles/word-ui.css', import.meta.url)), 'utf8');
+const globalCss = readFileSync(fileURLToPath(new URL('../src/styles/global.css', import.meta.url)), 'utf8');
+assert.ok(!/\.app-body\s*>\s*\.main\s*[,{]/.test(wordCss), '禁止宽泛选择器 .app-body > .main 污染编辑页');
+assert.ok(/\.w-tab\s*\{[^}]*white-space:\s*nowrap/s.test(wordCss), '.w-tab 必须 nowrap 防竖排');
+assert.ok(/\.w-tab\s*\{[^}]*flex:\s*0 0 auto/s.test(wordCss), '.w-tab 必须禁止压缩');
+assert.ok(/\.w-tab-row\s*\{[^}]*flex-wrap:\s*nowrap/s.test(wordCss), '.w-tab-row 必须水平不换行');
+assert.ok(/\.editor-mount\s*\{[^}]*flex:\s*1 1 0[^}]*width:\s*0/s.test(wordCss), 'editor-mount 必须占满剩余宽度');
+assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-height:\s*0/s.test(globalCss), '画布列需 flex:1 1 0 + min-width/min-height:0');
+assert.ok(/\.side-panel\s*\{[^}]*flex:\s*0 0 300px/s.test(globalCss), '右侧面板固定列宽且可折叠');
+assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
+const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
+assert.equal(tauriConf.app.windows[0].decorations, true, 'v0.1.1 回退原生标题栏保证窗口可用');
+assert.equal(tauriConf.version, '0.1.1');
+
+console.log('verify-core: 14/14 PASS');
