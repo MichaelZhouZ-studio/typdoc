@@ -54,6 +54,10 @@ export const DEFAULT_SETTINGS: Settings = {
   openPdfAfterExport: false,
   autoSnapshot: true,
   snapshotLimit: 20,
+  tableInsertRemember: false,
+  tableInsertCols: 3,
+  tableInsertRows: 3,
+  tableInsertAutofit: 'fixed-auto',
 };
 
 export function formatZihaoLabel(arg: number): string {

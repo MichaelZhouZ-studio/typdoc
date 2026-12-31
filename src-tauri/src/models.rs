@@ -31,6 +31,16 @@ pub struct Settings {
     /// 每个文档保留的快照上限（默认 20，防止无限增长）。
     #[serde(default = "default_snapshot_limit")]
     pub snapshot_limit: usize,
+    /// v0.1.9：「为新表格记忆此尺寸」——插入表格默认值（存应用设置，不进 .typz）。
+    #[serde(default)]
+    pub table_insert_remember: bool,
+    #[serde(default = "default_table_insert_cols")]
+    pub table_insert_cols: i32,
+    #[serde(default = "default_table_insert_rows")]
+    pub table_insert_rows: i32,
+    /// fixed-auto / fixed-value / content / window
+    #[serde(default = "default_table_insert_autofit")]
+    pub table_insert_autofit: String,
 }
 
 fn default_true() -> bool {
@@ -39,6 +49,18 @@ fn default_true() -> bool {
 
 fn default_snapshot_limit() -> usize {
     20
+}
+
+fn default_table_insert_cols() -> i32 {
+    3
+}
+
+fn default_table_insert_rows() -> i32 {
+    3
+}
+
+fn default_table_insert_autofit() -> String {
+    "fixed-auto".into()
 }
 
 impl Default for Settings {
@@ -63,6 +85,10 @@ impl Default for Settings {
             open_pdf_after_export: false,
             auto_snapshot: true,
             snapshot_limit: 20,
+            table_insert_remember: false,
+            table_insert_cols: 3,
+            table_insert_rows: 3,
+            table_insert_autofit: "fixed-auto".into(),
         }
     }
 }

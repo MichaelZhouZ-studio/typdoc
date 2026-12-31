@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/core';
 import { Ribbon } from '../components/Ribbon';
 import type { EditMode, RibbonTab } from '../components/Ribbon';
-import { FindReplacePanel, InsertTableDialog } from '../components/FindReplacePanel';
+import { FindReplacePanel } from '../components/FindReplacePanel';
 import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
 import { PageRenderLayer } from '../components/PageRenderLayer';
@@ -16,6 +16,14 @@ import {
   TocDialog,
 } from '../components/WordFeatureDialogs';
 import { WordIcon } from '../components/FluentIcons';
+import {
+  DeleteCellsDialog,
+  InsertTableDialogEx,
+  SplitCellDialog,
+  TablePropertiesDialog,
+} from '../components/TableDialogs';
+import type { TablePropsDraft } from '../components/TableDialogs';
+import { TableContextMenu, TABLE_CONTEXT_MENU_CSS } from '../components/TableContextMenu';
 import type { BackstageSection } from '../pages/BackstagePage';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
@@ -57,6 +65,25 @@ import type {
 } from '../editor/typstModel';
 import { applyStyleToEditor, findStyle, makeCustomStyleId, parseCustomStyles, serializeCustomStyles } from '../editor/styles';
 import type { StyleDef } from '../editor/styles';
+import {
+  applyTableProps as applyTablePropsOp,
+  collectTablePropsSnapshot,
+  getSelectedCellAttrs,
+  getSelectedRowAttrs,
+  opAutoFit,
+  opDeleteCells,
+  opDistributeColumns,
+  opDistributeRows,
+  opMergeCells,
+  opSelect,
+  opSetCellAttrs,
+  opSetColumnWidth,
+  opSetRowAttrs,
+  opSetTableAttrs,
+  opSplitCells,
+  opSplitTable,
+} from '../editor/tableOps';
+import type { RibbonTableApi } from '../components/Ribbon';
 import { buildLayoutCssVars, buildPageFrames, caretPageFromOffset, extractLayoutMetrics, parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
 import type { LayoutMetrics, RenderStageMode } from '../editor/pageGeometry';
 import { APP_AUTHOR } from '../services/defaults';
@@ -227,6 +254,12 @@ export function EditorPage({
   const [findActive, setFindActive] = useState(0);
   const [replaceText, setReplaceText] = useState('');
   const [insertTableOpen, setInsertTableOpen] = useState(false);
+  // v0.1.9 表格进阶：属性/拆分/删除对话框 + 右键菜单 + 网格线开关
+  const [tablePropsDraft, setTablePropsDraft] = useState<{ draft: TablePropsDraft; rowIndex: number; colIndex: number } | null>(null);
+  const [splitCellOpen, setSplitCellOpen] = useState(false);
+  const [deleteCellsOpen, setDeleteCellsOpen] = useState(false);
+  const [tableCtxMenu, setTableCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [showTableGridlines, setShowTableGridlines] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
@@ -1316,6 +1349,257 @@ export function EditorPage({
     onNotify(`页面定位：第 ${p} 页（共 ${pageCount} 页）`);
   }, [paperGeometry.heightPx, zoom, pageCount, onNotify]);
 
+  /* ---------- v0.1.9 表格进阶 ---------- */
+
+  const touchAfterTableOp = useCallback((ok: boolean, okMsg: string, failMsg: string) => {
+    if (ok) {
+      touchDocument();
+      onNotify(okMsg);
+    } else {
+      onNotify(failMsg);
+    }
+    return ok;
+  }, [onNotify, touchDocument]);
+
+  // 表格上下文选项卡：光标离开表格时自动收起（Word 范式）
+  useEffect(() => {
+    if (!selection.inTable && (ribbonTab === 'table-design' || ribbonTab === 'table-layout')) {
+      setRibbonTab('home');
+    }
+  }, [selection.inTable, ribbonTab]);
+
+  const contentWidthPx = Math.max(200, paperGeometry.widthPx - 2 * paperGeometry.marginXPx);
+  const contentHeightPt = Math.max(60, ((paperGeometry.heightPx - 2 * paperGeometry.marginYPx) * 72) / 96);
+
+  const tableApi: RibbonTableApi = useMemo(
+    () => ({
+      inTable: selection.inTable,
+      showGridlines: showTableGridlines,
+      onToggleGridlines: () => setShowTableGridlines((v) => !v),
+      onOpenProperties: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        const snap = collectTablePropsSnapshot(editor);
+        if (!snap) return;
+        const f = snap.fields;
+        const rowAttrs = getSelectedRowAttrs(editor) ?? {};
+        const draft: TablePropsDraft = {
+          tableWidthEnabled: f.tableWidth != null,
+          tableWidth: f.tableWidth ?? { value: 100, unit: '%' },
+          align: f.tableAlign ?? 'left',
+          indentLeftPt: f.indentLeftPt ?? 0,
+          textWrap: f.textWrap ?? 'none',
+          rows: f.rows.map((r) => ({
+            heightEnabled: r.rowHeightPt != null,
+            heightPt: r.rowHeightPt ?? 20,
+            heightRule: r.rowHeightRule ?? 'min',
+            allowBreak: r.allowBreakAcrossPages !== false,
+            headerRepeat: r.headerRepeat !== false,
+          })),
+          colWidths: [...f.colWidths],
+          cells: f.cells.map((rowCells) =>
+            rowCells.map((c) => ({
+              verticalAlign: c.verticalAlign,
+              textDirection: c.textDirection,
+            })),
+          ),
+          altTitle: String(rowAttrs.altTitle ?? ''),
+          altDescription: String(rowAttrs.altDescription ?? ''),
+        };
+        setTablePropsDraft({ draft, rowIndex: snap.rowIndex, colIndex: snap.colIndex });
+      },
+      onOpenSplitCell: () => setSplitCellOpen(true),
+      onOpenDeleteCells: () => setDeleteCellsOpen(true),
+      merge: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        touchAfterTableOp(opMergeCells(editor), '已合并选区单元格', '合并失败：请选中相邻单元格区域');
+      },
+      insertRowAbove: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().addRowBefore().run()), '已在上方插入行', '操作失败'),
+      insertRowBelow: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().addRowAfter().run()), '已在下方插入行', '操作失败'),
+      insertColumnLeft: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().addColumnBefore().run()), '已在左侧插入列', '操作失败'),
+      insertColumnRight: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().addColumnAfter().run()), '已在右侧插入列', '操作失败'),
+      deleteRow: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().deleteRow().run()), '已删除当前行', '操作失败'),
+      deleteColumn: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().deleteColumn().run()), '已删除当前列', '操作失败'),
+      deleteTable: () => touchAfterTableOp(Boolean(editorRef.current?.chain().focus().deleteTable().run()), '已删除表格', '操作失败'),
+      splitTable: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        touchAfterTableOp(opSplitTable(editor), '已拆分表格', '拆分表格失败：光标需在表格第 2 行及以后');
+      },
+      distributeRows: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        touchAfterTableOp(opDistributeRows(editor, contentHeightPt), '已分布行（行高均分）', '分布行失败：表格无已知高度');
+      },
+      distributeColumns: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        touchAfterTableOp(opDistributeColumns(editor, contentWidthPx), '已分布列（列宽均分）', '分布列失败：表格无已知宽度');
+      },
+      autoFit: (m) => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        if (m === 'window') {
+          const okA = opSetTableAttrs(editor, { tableWidth: { value: 100, unit: '%' } });
+          const okB = opAutoFit(editor, 'content');
+          touchAfterTableOp(okA || okB, '已根据窗口调整表格（宽度 100%）', '操作失败');
+          return;
+        }
+        if (m === 'fixed') {
+          touchAfterTableOp(opAutoFit(editor, 'window', contentWidthPx), '已固定列宽（均分可用宽度）', '操作失败');
+          return;
+        }
+        touchAfterTableOp(opAutoFit(editor, 'content'), '已根据内容调整表格（清除固定列宽）', '操作失败');
+      },
+      setRowHeightPt: (pt) => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        touchAfterTableOp(
+          opSetRowAttrs(editor, pt == null ? { rowHeightPt: null, rowHeightRule: null } : { rowHeightPt: pt, rowHeightRule: 'min' }),
+          pt == null ? '已清除指定行高' : `已设置行高 ${pt.toFixed(1)}pt`,
+          '设置行高失败',
+        );
+      },
+      setCellVerticalAlign: (v) => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        touchAfterTableOp(opSetCellAttrs(editor, { verticalAlign: v }), v ? `已设置单元格垂直对齐：${v === 'top' ? '顶端' : v === 'middle' ? '居中' : '底端'}` : '已恢复顶端对齐', '设置失败');
+      },
+      setCellTextAlign: (v) => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        editor.chain().focus().setTextAlign(v).run();
+        touchDocument();
+      },
+      toggleHeaderRepeat: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        const rowAttrs = getSelectedRowAttrs(editor);
+        const repeat = rowAttrs?.headerRepeat === false;
+        touchAfterTableOp(
+          opSetRowAttrs(editor, { headerRepeat: repeat ? null : false }),
+          repeat ? '已恢复：在各页顶端以标题行形式重复出现' : '已设置：表头不在各页顶端重复',
+          '设置失败',
+        );
+      },
+      cycleTextDirection: () => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        const cellAttrs = getSelectedCellAttrs(editor);
+        const next = cellAttrs?.textDirection === 'ttb' ? null : 'ttb';
+        touchAfterTableOp(
+          opSetCellAttrs(editor, { textDirection: next }),
+          next === 'ttb' ? '单元格文字方向：垂直（编辑态竖排显示；仅随 .typz 保存）' : '单元格文字方向：水平',
+          '设置失败',
+        );
+      },
+      select: (kind) => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        opSelect(editor, kind);
+      },
+      insertTableAt: (rows, cols) => {
+        const editor = editorRef.current;
+        if (!editor || mode === 'view') return;
+        editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run();
+        touchDocument();
+        onNotify(`已插入 ${rows} 行 × ${cols} 列表格`);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selection.inTable, mode, showTableGridlines, contentWidthPx, contentHeightPt, onNotify, touchDocument, touchAfterTableOp],
+  );
+
+  /** 表格属性对话框：确定 → 只把被编辑过的行/列/单元格写回模型（取消不写）。 */
+  const applyTableProperties = useCallback(
+    (
+      draft: TablePropsDraft,
+      editedRows: Set<number>,
+      editedCols: Set<number>,
+      editedCells: Set<string>,
+    ) => {
+      const editor = editorRef.current;
+      if (!editor || mode === 'view') {
+        setTablePropsDraft(null);
+        return;
+      }
+      const snap = collectTablePropsSnapshot(editor);
+      if (!snap) {
+        setTablePropsDraft(null);
+        return;
+      }
+      const result = {
+        table: {
+          tableWidth: draft.tableWidthEnabled ? { ...draft.tableWidth } : null,
+          tableAlign: draft.align === 'left' ? null : draft.align,
+          indentLeftPt: draft.align === 'left' && draft.indentLeftPt > 0 ? draft.indentLeftPt : null,
+          textWrap: draft.textWrap === 'wrap' ? 'wrap' : null,
+        },
+        rows: [...editedRows].map((i) => {
+          const r = draft.rows[Math.min(i, draft.rows.length - 1)];
+          return {
+            index: i,
+            patch: {
+              rowHeightPt: r.heightEnabled ? r.heightPt : null,
+              rowHeightRule: r.heightEnabled ? r.heightRule : null,
+              allowBreakAcrossPages: r.allowBreak,
+              headerRepeat: r.headerRepeat ? null : false,
+            },
+          };
+        }),
+        cols: [...editedCols].map((i) => ({ index: i, widthPx: draft.colWidths[i] ?? null })),
+        cells: [...editedCells].map((key) => {
+          const [r, c] = key.split(':').map(Number);
+          const rowCells = draft.cells[Math.min(r, draft.cells.length - 1)];
+          const cell = rowCells?.[Math.min(c, Math.max(0, rowCells.length - 1))];
+          return {
+            row: r,
+            col: c,
+            patch: {
+              verticalAlign: cell?.verticalAlign ?? null,
+              textDirection: cell?.textDirection ?? null,
+            } as Record<string, unknown>,
+          };
+        }),
+      };
+      // 替代文字（表级语义）写入锚点单元格（sidecar 偏好；Typst 无对应项）
+      result.cells.push({
+        row: snap.rowIndex,
+        col: snap.colIndex,
+        patch: {
+          altTitle: draft.altTitle.trim() || null,
+          altDescription: draft.altDescription.trim() || null,
+        } as Record<string, unknown>,
+      });
+      const ok = applyTablePropsOp(editor, result);
+      setTablePropsDraft(null);
+      touchAfterTableOp(ok, '已应用表格属性', '应用表格属性失败');
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, onNotify, touchDocument],
+  );
+
+  /** 表格右键菜单命令分发。 */
+  const handleTableCtxCommand = useCallback(
+    (cmd: string) => {
+      switch (cmd) {
+        case 'insertRowAbove': tableApi.insertRowAbove(); break;
+        case 'insertRowBelow': tableApi.insertRowBelow(); break;
+        case 'insertColumnLeft': tableApi.insertColumnLeft(); break;
+        case 'insertColumnRight': tableApi.insertColumnRight(); break;
+        case 'deleteCells': tableApi.onOpenDeleteCells(); break;
+        case 'splitCells': tableApi.onOpenSplitCell(); break;
+        case 'merge': tableApi.merge(); break;
+        case 'textDirection': tableApi.cycleTextDirection(); break;
+        case 'properties': tableApi.onOpenProperties(); break;
+        default: break;
+      }
+    },
+    [tableApi],
+  );
+
+
   return (
     <div className="editor-shell">
       <Ribbon
@@ -1418,7 +1702,9 @@ export function EditorPage({
         onOpenPageSetup={() => setDialog('pagesetup')}
         onInsertTocStyle={insertTocStyle}
         onRemoveToc={removeToc}
+        tableApi={tableApi}
       />
+      <style>{TABLE_CONTEXT_MENU_CSS}</style>
 
       {mode === 'review' && showTrackBar && (
         <div className="track-changes-bar" role="status" aria-label="修订状态">
@@ -1473,7 +1759,14 @@ export function EditorPage({
           )}
           <div className="canvas-scroll" ref={canvasScrollRef}>
             <div
-              className={`stage${showGrid ? ' show-grid' : ''}`}
+              className={`stage${showGrid ? ' show-grid' : ''}${showTableGridlines ? ' show-table-gridlines' : ''}`}
+              onContextMenu={(e) => {
+                if (selection.inTable && mode !== 'view' && renderMode !== 'pages') {
+                  e.preventDefault();
+                  setTableCtxMenu({ x: e.clientX, y: e.clientY });
+                }
+              }}
+
               style={{
                 width: `${paperGeometry.widthPx}px`,
                 transform: `scale(${zoom / 100})`,
@@ -1637,21 +1930,82 @@ export function EditorPage({
       )}
 
       {insertTableOpen && (
-        <InsertTableDialog
-          onInsert={(rows, cols, withHeader) => {
+        <InsertTableDialogEx
+          defaultCols={settings.tableInsertCols}
+          defaultRows={settings.tableInsertRows}
+          rememberDefault={settings.tableInsertRemember}
+          onInsert={(cols, rows, autofit, fixedWidthPx, remember) => {
             setInsertTableOpen(false);
             if (mode === 'view') return;
-            editorRef.current
-              ?.chain()
-              .focus()
-              .insertTable({ rows, cols, withHeaderRow: withHeader })
-              .run();
+            const editor = editorRef.current;
+            if (!editor) return;
+            editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run();
+            // 自动调整映射（规格 P0-3.2）：固定值 → 显式 px 列宽；根据内容 → auto；
+            // 根据窗口 → fr（映射为表宽 100% + auto 列）；按现有序列化风格保持一致。
+            if (autofit === 'fixed-value' && fixedWidthPx != null) {
+              for (let c = 0; c < cols; c += 1) opSetColumnWidth(editor, c, fixedWidthPx);
+            } else if (autofit === 'window') {
+              opSetTableAttrs(editor, { tableWidth: { value: 100, unit: '%' } });
+            }
+            if (remember) {
+              onApplySettingsPatch?.({
+                tableInsertRemember: true,
+                tableInsertCols: cols,
+                tableInsertRows: rows,
+                tableInsertAutofit: autofit,
+              });
+            }
             setDirty(true);
             setSaveStatus('未保存');
             setEditorTick((n) => n + 1);
             onNotify(`已插入 ${rows} 行 × ${cols} 列表格`);
           }}
           onClose={() => setInsertTableOpen(false)}
+        />
+      )}
+
+      {tablePropsDraft && (
+        <TablePropertiesDialog
+          initial={tablePropsDraft.draft}
+          initialRow={tablePropsDraft.rowIndex}
+          initialCol={tablePropsDraft.colIndex}
+          onApply={(draft, editedRows, editedCols, editedCells) => applyTableProperties(draft, editedRows, editedCols, editedCells)}
+          onClose={() => setTablePropsDraft(null)}
+        />
+      )}
+      {splitCellOpen && (
+        <SplitCellDialog
+          onApply={(cols, rows, mergeFirst) => {
+            setSplitCellOpen(false);
+            const editor = editorRef.current;
+            if (!editor || mode === 'view') return;
+            touchAfterTableOp(opSplitCells(editor, cols, rows, mergeFirst), `已拆分单元格：${cols} 列 × ${rows} 行`, '拆分失败：请先选中要拆分的单元格');
+          }}
+          onClose={() => setSplitCellOpen(false)}
+        />
+      )}
+      {deleteCellsOpen && (
+        <DeleteCellsDialog
+          onApply={(mode2) => {
+            setDeleteCellsOpen(false);
+            const editor = editorRef.current;
+            if (!editor || mode === 'view') return;
+            touchAfterTableOp(
+              opDeleteCells(editor, mode2),
+              mode2 === 'left' ? '已删除单元格：右侧单元格左移' : mode2 === 'up' ? '已删除单元格：下方单元格上移' : mode2 === 'row' ? '已删除整行' : '已删除整列',
+              '删除失败：请先选中单元格',
+            );
+          }}
+          onClose={() => setDeleteCellsOpen(false)}
+        />
+      )}
+      {tableCtxMenu && (
+        <TableContextMenu
+          state={tableCtxMenu}
+          onCommand={handleTableCtxCommand}
+          onClose={() => setTableCtxMenu(null)}
+          onInsertLink={() => setDialog('link')}
+          onAddComment={() => addComment()}
         />
       )}
 

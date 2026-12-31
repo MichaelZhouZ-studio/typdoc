@@ -19,6 +19,8 @@ export interface SelectionState {
   align: string;
   bulletList: boolean;
   orderedList: boolean;
+  /** v0.1.9：光标/选区是否位于表格内（表格上下文选项卡出现条件）。 */
+  inTable: boolean;
 }
 
 const MIXED = '混合';
@@ -73,6 +75,7 @@ export function computeSelectionState(
     align: 'justify',
     bulletList: false,
     orderedList: false,
+    inTable: false,
   };
   if (!editor) return empty;
 
@@ -95,10 +98,12 @@ export function computeSelectionState(
 
   // 块级节点与段落对齐
   let inBlockquote = false;
+  let inTable = false;
   state.doc.nodesBetween(from, Math.max(to, from + 1), (node) => {
     if (node.type.name === 'heading') styles.add(`标题 ${node.attrs.level}`);
     else if (node.type.name === 'paragraph') styles.add('正文');
     if (node.type.name === 'blockquote') inBlockquote = true;
+    if (node.type.name === 'table') inTable = true;
     if (node.type.name === 'paragraph' || node.type.name === 'heading') {
       aligns.add(String(node.attrs.textAlign ?? 'justify'));
     }
@@ -193,5 +198,6 @@ export function computeSelectionState(
     align: align.mixed ? MIXED : (align.value ?? 'justify'),
     bulletList: oneBool(bools.bulletList),
     orderedList: oneBool(bools.orderedList),
+    inTable,
   };
 }

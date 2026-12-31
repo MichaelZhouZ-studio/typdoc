@@ -5,6 +5,7 @@ import type { HeaderFooterOptions, HeaderFooterPreset, LayoutOptions } from '../
 import { allStyles, findStyle } from '../editor/styles';
 import type { StyleDef } from '../editor/styles';
 import type { RenderStageMode } from '../editor/pageGeometry';
+import { InsertTableGrid } from './TableDialogs';
 import { buildFontChoices, resolveFontFamily } from '../services/fonts';
 import type { SelectionState } from '../editor/selection';
 import type { BackstageSection } from '../pages/BackstagePage';
@@ -20,8 +21,40 @@ export type RibbonTab =
   | 'mailings'
   | 'review'
   | 'view'
-  | 'help';
+  | 'help'
+  | 'table-design'
+  | 'table-layout';
 export type EditMode = 'edit' | 'review' | 'view';
+
+/** v0.1.9 表格进阶：Ribbon ↔ EditorPage 的表格操作接口（上下文选项卡 + 右键菜单共用）。 */
+export interface RibbonTableApi {
+  /** 光标是否在表格内（决定上下文选项卡出现/收起）。 */
+  inTable: boolean;
+  showGridlines: boolean;
+  onToggleGridlines: () => void;
+  onOpenProperties: () => void;
+  onOpenSplitCell: () => void;
+  onOpenDeleteCells: () => void;
+  merge: () => void;
+  insertRowAbove: () => void;
+  insertRowBelow: () => void;
+  insertColumnLeft: () => void;
+  insertColumnRight: () => void;
+  deleteRow: () => void;
+  deleteColumn: () => void;
+  deleteTable: () => void;
+  splitTable: () => void;
+  distributeRows: () => void;
+  distributeColumns: () => void;
+  autoFit: (mode: 'content' | 'window' | 'fixed') => void;
+  setRowHeightPt: (pt: number | null) => void;
+  setCellVerticalAlign: (v: 'top' | 'middle' | 'bottom' | null) => void;
+  setCellTextAlign: (v: 'left' | 'center' | 'right' | 'justify') => void;
+  toggleHeaderRepeat: () => void;
+  cycleTextDirection: () => void;
+  select: (kind: 'cell' | 'row' | 'column' | 'table') => void;
+  insertTableAt: (rows: number, cols: number) => void;
+}
 
 interface RibbonProps {
   editor: Editor | null;
@@ -90,6 +123,8 @@ interface RibbonProps {
   onOpenPageSetup: () => void;
   onInsertTocStyle: (preset: 'auto1' | 'auto2' | 'custom') => void;
   onRemoveToc: () => void;
+  /** v0.1.9 表格进阶 */
+  tableApi: RibbonTableApi;
 }
 
 const SIZE_OPTIONS = buildSizeOptions();
@@ -104,6 +139,11 @@ const TABS: { key: RibbonTab; label: string }[] = [
   { key: 'review', label: '审阅' },
   { key: 'view', label: '视图' },
   { key: 'help', label: '帮助' },
+];
+/** 表格上下文选项卡：光标进表格才出现、离开即收起（Word 范式）。 */
+const TABLE_TABS: { key: RibbonTab; label: string }[] = [
+  { key: 'table-design', label: '表设计' },
+  { key: 'table-layout', label: '表布局' },
 ];
 
 const HEADER_PRESETS: { key: string; label: string; implemented: boolean; preset?: HeaderFooterPreset }[] = [
@@ -185,7 +225,7 @@ export function Ribbon(props: RibbonProps) {
   const chain = () => editor?.chain().focus();
   const [formatPainter, setFormatPainter] = useState(false);
   const paintedMarks = useRef<readonly { type: string; attrs: Record<string, unknown> }[]>([]);
-  const [openMenu, setOpenMenu] = useState<null | 'styles' | 'header' | 'textbox' | 'toc'>(null);
+  const [openMenu, setOpenMenu] = useState<null | 'styles' | 'header' | 'textbox' | 'toc' | 'table'>(null);
   const toggleMenu = (key: NonNullable<typeof openMenu>) => setOpenMenu((cur) => (cur === key ? null : key));
   const closeMenu = () => setOpenMenu(null);
   const customStyleList = props.customStyles ?? [];
@@ -317,6 +357,17 @@ export function Ribbon(props: RibbonProps) {
             {item.label}
           </button>
         ))}
+        {props.tableApi.inTable &&
+          TABLE_TABS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`w-tab w-tab-table${tab === item.key ? ' active' : ''}`}
+              onClick={() => onTabChange(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
         <span className="w-tab-spacer" />
         <button type="button" className="w-tab-right-btn" onClick={props.onAddComment} disabled={readonly} title="新建批注 (Ctrl+Alt+M)">
           <WordIcon name="comment" size={15} /> 批注
@@ -547,8 +598,56 @@ export function Ribbon(props: RibbonProps) {
         {tab === 'insert' && (
           <>
             <WGroup name="表格">
-              <div className="w-insert-row">
-                <WIconButton icon="table" label="插入表格" disabled={readonly} onClick={props.onInsertTable} small />
+              <div className="w-insert-row w-dropdown-anchor">
+                <button
+                  type="button"
+                  className="w-dropdown-btn"
+                  aria-label="表格"
+                  title="插入表格：网格选择或对话框（列数/行数/自动调整）"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === 'table'}
+                  disabled={readonly}
+                  onClick={() => toggleMenu('table')}
+                >
+                  <WordIcon name="table" size={18} />
+                  <span>表格</span>
+                  <WordIcon name="chevronDown" size={10} />
+                </button>
+                {openMenu === 'table' && (
+                  <div className="w-ribbon-menu w-table-menu" role="menu" aria-label="表格插入菜单">
+                    <InsertTableGrid
+                      onPick={(rows, cols) => {
+                        closeMenu();
+                        props.tableApi.insertTableAt(rows, cols);
+                      }}
+                    />
+                    <div className="w-menu-footer w-menu-footer-col">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={readonly}
+                        onClick={() => {
+                          closeMenu();
+                          props.onInsertTable();
+                        }}
+                      >
+                        插入表格(I)…
+                      </button>
+                      <button type="button" role="menuitem" disabled title="暂未实现：绘制表格（留 W3-2）">
+                        绘制表格(D)
+                      </button>
+                      <button type="button" role="menuitem" disabled title="暂未实现：文本转换成表格（留 W3-2）">
+                        文本转换成表格(V)…
+                      </button>
+                      <button type="button" role="menuitem" disabled title="暂未实现：Excel 电子表格">
+                        Excel 电子表格(X)
+                      </button>
+                      <button type="button" role="menuitem" disabled title="暂未实现：快速表格（样式包模块后续版本提供）">
+                        快速表格(T)▸
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </WGroup>
             <WGroup name="插图与对象">
@@ -733,17 +832,89 @@ export function Ribbon(props: RibbonProps) {
                 <WIconButton icon="launcher" label="PDF 工具箱" title="尚未实现：第三方 PDF 加载项，仅保留入口（可用导出 PDF）" disabled onClick={() => {}} small />
               </div>
             </WGroup>
-            {editor?.isActive('table') && (
-              <WGroup name="表格布局（不做合并单元格）">
-                <div className="w-insert-row">
-                  <WIconButton icon="new" label="下方插入行" title="在下方插入行" disabled={readonly} onClick={() => chain()?.addRowAfter().run()} small />
-                  <WIconButton icon="close" label="删除当前行" title="删除当前行" disabled={readonly} onClick={() => chain()?.deleteRow().run()} small />
-                  <WIconButton icon="arrowRight" label="右侧插入列" title="在右侧插入列" disabled={readonly} onClick={() => chain()?.addColumnAfter().run()} small />
-                  <WIconButton icon="clearFormatting" label="删除当前列" title="删除当前列" disabled={readonly} onClick={() => chain()?.deleteColumn().run()} small />
-                  <WIconButton icon="table" label="删除表格" title="删除表格" disabled={readonly} onClick={() => chain()?.deleteTable().run()} small />
-                </div>
-              </WGroup>
-            )}
+          </>
+        )}
+
+        {/* v0.1.9 表格上下文选项卡：光标进表格出现、离开收起（Word 范式） */}
+        {tab === 'table-design' && (
+          <>
+            <WGroup name="表格样式（W3-2）">
+              <div className="w-placeholder-ribbon" style={{ maxWidth: 520 }}>
+                表设计（样式缩略图画廊 / 边框底纹 / 边框刷）尚未实现：留 W3-2「表格样式/表设计层」波次。当前可用：表布局选项卡（插入行列/合并拆分/对齐/分布等）。
+              </div>
+            </WGroup>
+          </>
+        )}
+
+        {tab === 'table-layout' && (
+          <>
+            <WGroup name="选择">
+              <div className="w-insert-row">
+                <WIconButton icon="select" label="选择单元格" disabled={readonly} onClick={() => props.tableApi.select('cell')} small />
+                <WIconButton icon="select" label="选择行" disabled={readonly} onClick={() => props.tableApi.select('row')} small />
+                <WIconButton icon="select" label="选择列" disabled={readonly} onClick={() => props.tableApi.select('column')} small />
+                <WIconButton icon="select" label="选择表格" disabled={readonly} onClick={() => props.tableApi.select('table')} small />
+              </div>
+            </WGroup>
+            <WGroup name="行和列">
+              <div className="w-insert-row">
+                <WIconButton icon="new" label="在上方插入行" disabled={readonly} onClick={props.tableApi.insertRowAbove} small />
+                <WIconButton icon="new" label="在下方插入行" disabled={readonly} onClick={props.tableApi.insertRowBelow} small />
+                <WIconButton icon="arrowRight" label="在左侧插入列" disabled={readonly} onClick={props.tableApi.insertColumnLeft} small />
+                <WIconButton icon="arrowRight" label="在右侧插入列" disabled={readonly} onClick={props.tableApi.insertColumnRight} small />
+                <WIconButton icon="close" label="删除行" disabled={readonly} onClick={props.tableApi.deleteRow} small />
+                <WIconButton icon="close" label="删除列" disabled={readonly} onClick={props.tableApi.deleteColumn} small />
+                <WIconButton icon="clearFormatting" label="删除单元格" title="删除单元格（四选一对话框）" disabled={readonly} onClick={props.tableApi.onOpenDeleteCells} small />
+                <WIconButton icon="table" label="删除表格" disabled={readonly} onClick={props.tableApi.deleteTable} small />
+              </div>
+            </WGroup>
+            <WGroup name="合并">
+              <div className="w-insert-row">
+                <WIconButton icon="table" label="合并单元格" title="合并选区相邻单元格（无对话框）" disabled={readonly} onClick={props.tableApi.merge} small />
+                <WIconButton icon="clearFormatting" label="拆分单元格" title="拆分单元格（列数/行数/拆分前合并）" disabled={readonly} onClick={props.tableApi.onOpenSplitCell} small />
+                <WIconButton icon="table" label="拆分表格" title="从光标所在行起拆成两张表" disabled={readonly} onClick={props.tableApi.splitTable} small />
+              </div>
+            </WGroup>
+            <WGroup name="单元格大小">
+              <div className="w-insert-row">
+                <WIconButton icon="new" label="分布行" title="各行高度均分" disabled={readonly} onClick={props.tableApi.distributeRows} small />
+                <WIconButton icon="table" label="分布列" title="各列宽度均分" disabled={readonly} onClick={props.tableApi.distributeColumns} small />
+              </div>
+            </WGroup>
+            <WGroup name="自动调整">
+              <div className="w-insert-row">
+                <WIconButton icon="select" label="根据内容" title="自动调整：根据内容调整表格（清除固定列宽）" disabled={readonly} onClick={() => props.tableApi.autoFit('content')} small />
+                <WIconButton icon="readingMode" label="根据窗口" title="自动调整：根据窗口调整表格（均分可用宽度）" disabled={readonly} onClick={() => props.tableApi.autoFit('window')} small />
+                <WIconButton icon="table" label="固定列宽" title="自动调整：固定列宽（均分当前表格宽度）" disabled={readonly} onClick={() => props.tableApi.autoFit('fixed')} small />
+              </div>
+            </WGroup>
+            <WGroup name="对齐方式">
+              <div className="w-insert-row">
+                <WIconButton icon="alignLeft" label="顶端左对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('top'); props.tableApi.setCellTextAlign('left'); }} small />
+                <WIconButton icon="alignCenter" label="顶端居中" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('top'); props.tableApi.setCellTextAlign('center'); }} small />
+                <WIconButton icon="alignRight" label="顶端右对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('top'); props.tableApi.setCellTextAlign('right'); }} small />
+                <WIconButton icon="alignJustify" label="中部两端对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('middle'); props.tableApi.setCellTextAlign('justify'); }} small />
+                <WIconButton icon="alignLeft" label="底端左对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('bottom'); props.tableApi.setCellTextAlign('left'); }} small />
+                <WIconButton icon="alignCenter" label="底端居中" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('bottom'); props.tableApi.setCellTextAlign('center'); }} small />
+                <WIconButton icon="textCase" label="文字方向" title="单元格文字方向：水平 / 垂直（sidecar 偏好）" disabled={readonly} onClick={props.tableApi.cycleTextDirection} small />
+              </div>
+            </WGroup>
+            <WGroup name="数据">
+              <div className="w-insert-row">
+                <WIconButton icon="table" label="重复标题行" title="在各页顶端以标题行形式重复出现" disabled={readonly} onClick={props.tableApi.toggleHeaderRepeat} small />
+                <WIconButton icon="sort" label="排序（尚未实现）" disabled onClick={() => {}} small />
+                <WIconButton icon="paragraphMarks" label="转换为文本（尚未实现）" disabled onClick={() => {}} small />
+                <WIconButton icon="edit" label="公式 fx（尚未实现）" disabled onClick={() => {}} small />
+              </div>
+            </WGroup>
+            <WGroup name="表格属性">
+              <div className="w-insert-row">
+                <WIconButton icon="table" label="属性" title="打开表格属性对话框（表格/行/列/单元格/替代文字）" disabled={readonly} onClick={props.tableApi.onOpenProperties} small />
+                <WIconButton icon="eye" label="查看网格线" title="无边框表格显示网格线（仅编辑视图）" active={props.tableApi.showGridlines} onClick={props.tableApi.onToggleGridlines} small />
+                <WIconButton icon="new" label="高度 1cm" title="行高设为 1cm（约 28.35pt）" disabled={readonly} onClick={() => props.tableApi.setRowHeightPt(28.35)} small />
+                <WIconButton icon="close" label="高度自动" title="清除指定行高" disabled={readonly} onClick={() => props.tableApi.setRowHeightPt(null)} small />
+              </div>
+            </WGroup>
           </>
         )}
 

@@ -1336,3 +1336,50 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
   text-indent: 0;
   user-select: none;
 }
+
+/* ============================================================================
+ * v0.1.9 表格进阶：上下文选项卡 / 右键菜单 / 网格选择器 / 对话框控件 / 网格线
+ * 仅新增控件样式与表格布局相关规则，不改任何既有视觉（配色/圆角/阴影沿用 token）。
+ * ========================================================================== */
+.w-tab-table {
+  border-left: 1px solid var(--border);
+}
+.w-table-menu {
+  width: 240px;
+}
+.w-tri-btn {
+  border: 1px solid var(--border);
+  background: var(--surface, #fff);
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.w-tri-btn.active {
+  border-color: var(--accent, #2b579a);
+  background: var(--accent-soft, rgba(43, 87, 154, 0.12));
+  color: var(--accent, #2b579a);
+}
+.w-primary-btn {
+  background: var(--accent, #2b579a);
+  color: #fff;
+  border: 1px solid var(--accent, #2b579a);
+  padding: 4px 16px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.w-primary-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* 查看网格线（视图开关）：为无边框场景提供虚线参考网格，不影响排版度量 */
+.show-table-gridlines .paper .ProseMirror table td,
+.show-table-gridlines .paper .ProseMirror table th {
+  outline: 1px dashed rgba(43, 87, 154, 0.45);
+  outline-offset: -1px;
+}
+/* 表格单元格布局消费字段真源：垂直对齐 / 文字方向由扩展 renderHTML 输出 style */
+.paper .ProseMirror table td > p,
+.paper .ProseMirror table th > p {
+  margin: 0;
+}

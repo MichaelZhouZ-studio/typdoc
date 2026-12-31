@@ -24,6 +24,11 @@ export interface Settings {
   openPdfAfterExport: boolean;
   autoSnapshot: boolean;
   snapshotLimit: number;
+  /** v0.1.9：「为新表格记忆此尺寸」——插入表格默认值（存应用设置，不进 .typz）。 */
+  tableInsertRemember: boolean;
+  tableInsertCols: number;
+  tableInsertRows: number;
+  tableInsertAutofit: string;
 }
 
 export interface RecentFile {

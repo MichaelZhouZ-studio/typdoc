@@ -21,12 +21,13 @@ import { Ribbon } from './src/components/Ribbon.tsx';
 import { NavigationPanel, SidePanel } from './src/components/EditorSidePanels.tsx';
 import { PageRenderLayer } from './src/components/PageRenderLayer.tsx';
 import { ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog } from './src/components/WordFeatureDialogs.tsx';
+import { TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } from './src/components/TableDialogs.tsx';
 import { CrossReferenceDialog } from './src/components/InsertDialogs.tsx';
 import { defaultHeaderFooter, defaultPageSetup, parseTypstToModel } from './src/editor/typstModel.ts';
 import { EditorPage } from './src/pages/EditorPage.tsx';
 import { buildDefaultTypstSource, DEFAULT_SETTINGS } from './src/services/defaults.ts';
 import { buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } from './src/editor/pageGeometry.ts';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
 `;
 
 const out = buildSync({
@@ -41,7 +42,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -72,6 +73,15 @@ const ribbonProps = {
   headerFooter: { preset: 'blank', headerText: '', headerLeft: '', headerCenter: '', headerRight: '', footerText: '', showPageNumber: false, firstPageDifferent: false, headerFirst: '', footerFirst: '', oddEvenDifferent: false, headerEven: '', footerEven: '', headerDistanceCm: 1.25, footerDistanceCm: 1.25 },
   onApplyHeaderFooterPreset: noop, onOpenHeaderFooterEdit: noop, onRemoveHeaderFooter: noop,
   onInsertTextBox: noop, onOpenPageSetup: noop, onInsertTocStyle: noop, onRemoveToc: noop,
+  tableApi: {
+    inTable: false, showGridlines: false, onToggleGridlines: noop,
+    onOpenProperties: noop, onOpenSplitCell: noop, onOpenDeleteCells: noop,
+    merge: noop, insertRowAbove: noop, insertRowBelow: noop, insertColumnLeft: noop, insertColumnRight: noop,
+    deleteRow: noop, deleteColumn: noop, deleteTable: noop, splitTable: noop,
+    distributeRows: noop, distributeColumns: noop, autoFit: noop, setRowHeightPt: noop,
+    setCellVerticalAlign: noop, setCellTextAlign: noop, toggleHeaderRepeat: noop, cycleTextDirection: noop,
+    select: noop, insertTableAt: noop,
+  },
 };
 const renderRibbon = (patch) => renderToStaticMarkup(React.createElement(Ribbon, { ...ribbonProps, ...patch }));
 
@@ -327,4 +337,96 @@ ok(extractLayoutMetrics({ widthPt: 595.28, heightPt: 841.89, baselines: [{ basel
 ok(editorSrcV18.includes('extractLayoutMetrics(res.metrics') && editorSrcV18.includes('layoutCssVars'), 'EditorPage 已注入度量 CSS 变量');
 ok(globalCssV18.includes('line-height: var(--td-line-height, 1.75)') && globalCssV18.includes('margin: var(--td-para-before, 0) 0 var(--td-para-after, 0.5em)'), '编辑态 CSS 消费布局变量并带旧常量回退');
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量)`);
+// ---- v0.1.9：表格进阶（上下文选项卡 / 插入下拉 / 对话框 / 右键菜单） ----
+const tableDialogsSrc = readFileSync(fileURLToPath(new URL('../src/components/TableDialogs.tsx', import.meta.url)), 'utf8');
+const tableOpsSrcV19 = readFileSync(fileURLToPath(new URL('../src/editor/tableOps.ts', import.meta.url)), 'utf8');
+const tableModelSrcV19 = readFileSync(fileURLToPath(new URL('../src/editor/tableModel.ts', import.meta.url)), 'utf8');
+const extensionsSrcV19 = readFileSync(fileURLToPath(new URL('../src/editor/extensions.ts', import.meta.url)), 'utf8');
+// 1. 光标不在表格内时上下文选项卡不出现（C10 基线不变）
+const homeV19 = renderRibbon({ tab: 'home' });
+ok(!homeV19.includes('>表设计<') && !homeV19.includes('>表布局<'), '非表格上下文不得出现表设计/表布局页签');
+// 2. 表设计占位（按钮禁用+说明，留 W3-2）
+const safeRender = (tabName, patch) => {
+  try {
+    return renderRibbon(patch);
+  } catch (e) {
+    throw new Error(`Ribbon 渲染失败（tab=${tabName}）：${String(e.message).slice(0, 160)}`);
+  }
+};
+const tableDesignV19 = safeRender('table-design', { tab: 'table-design', tableApi: { ...ribbonProps.tableApi, inTable: true } });
+ok(tableDesignV19.includes('W3-2') && tableDesignV19.includes('表设计'), '表设计页签应有 W3-2 说明占位');
+// 3. 表布局页签分组与禁用项
+const tableLayoutV19 = safeRender('table-layout', { tab: 'table-layout', tableApi: { ...ribbonProps.tableApi, inTable: true } });
+for (const g of ['选择', '行和列', '合并', '单元格大小', '自动调整', '对齐方式', '数据', '表格属性']) {
+  ok(tableLayoutV19.includes(`<span>${g}</span>`), `表布局页签缺少分组：${g}`);
+}
+for (const b of ['选择单元格', '选择表格', '在上方插入行', '删除单元格', '合并单元格', '拆分单元格', '拆分表格', '分布行', '分布列', '重复标题行', '查看网格线', '属性']) {
+  ok(tableLayoutV19.includes(`aria-label="${b}"`), `表布局页签缺少按钮：${b}`);
+}
+for (const label of ['排序（尚未实现）', '转换为文本（尚未实现）', '公式 fx（尚未实现）']) {
+  ok(disabledWith(tableLayoutV19, `title="${label}"`) || disabledWith(tableLayoutV19, `aria-label="${label}"`), `表布局禁用项需说明：${label}`);
+}
+// 4. 插入 → 表格下拉：网格选择器 + 禁用项
+const insertV19 = renderRibbon({ tab: 'insert' });
+ok(insertV19.includes('aria-label="表格"'), '插入页签应有表格下拉按钮');
+ok(tableDialogsSrc.includes('InsertTableGrid') && tableDialogsSrc.includes('拖动选择表格尺寸'), '网格选择器存在');
+const ribbonSrcV19 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+for (const item of ['插入表格(I)…', '绘制表格(D)', '文本转换成表格(V)…', 'Excel 电子表格(X)', '快速表格(T)▸']) {
+  ok(ribbonSrcV19.includes(item), `表格下拉缺菜单项：${item}`);
+}
+// 5. 表格属性对话框：5 页签 + 禁用子对话框（各页签分别渲染）
+const tpInitial = {
+  tableWidthEnabled: false, tableWidth: { value: 100, unit: '%' },
+  align: 'left', indentLeftPt: 0, textWrap: 'none',
+  rows: [{ heightEnabled: false, heightPt: 20, heightRule: 'min', allowBreak: true, headerRepeat: true }],
+  colWidths: [null], cells: [[{ verticalAlign: null, textDirection: null }]],
+  altTitle: '', altDescription: '',
+};
+const tpBase = { initial: tpInitial, initialRow: 0, initialCol: 0, onApply: noop, onClose: noop };
+const tpHtml = renderToStaticMarkup(React.createElement(TablePropertiesDialog, tpBase));
+for (const t of ['表格', '行', '列', '单元格', '替代文字']) ok(tpHtml.includes(`>${t}</button>`), `表格属性缺页签：${t}`);
+for (const f of ['指定宽度', '表格对齐方式：左对齐', '表格对齐方式：居中', '左缩进（磅）', '文字环绕：无', '文字环绕：环绕']) {
+  ok(tpHtml.includes(`aria-label="${f}"`), `表格属性缺控件：${f}`);
+}
+const tpRowHtml = renderToStaticMarkup(React.createElement(TablePropertiesDialog, { ...tpBase, initialTab: '行' }));
+for (const f of ['指定高度', '行高值是', '允许跨页断行', '在各页顶端以标题行形式重复出现', '上一行', '下一行']) {
+  ok(tpRowHtml.includes(`aria-label="${f}"`), `表格属性（行页签）缺控件：${f}`);
+}
+const tpColHtml = renderToStaticMarkup(React.createElement(TablePropertiesDialog, { ...tpBase, initialTab: '列' }));
+for (const f of ['前一列', '后一列', '列指定宽度', '列宽度值']) {
+  ok(tpColHtml.includes(`aria-label="${f}"`), `表格属性（列页签）缺控件：${f}`);
+}
+const tpCellHtml = renderToStaticMarkup(React.createElement(TablePropertiesDialog, { ...tpBase, initialTab: '单元格' }));
+for (const f of ['单元格垂直对齐：顶端', '单元格文字方向：水平']) {
+  ok(tpCellHtml.includes(`aria-label="${f}"`), `表格属性（单元格页签）缺控件：${f}`);
+}
+const tpAltHtml = renderToStaticMarkup(React.createElement(TablePropertiesDialog, { ...tpBase, initialTab: '替代文字' }));
+for (const f of ['替代文字标题', '替代文字说明']) {
+  ok(tpAltHtml.includes(`aria-label="${f}"`), `表格属性（替代文字页签）缺控件：${f}`);
+}
+ok(disabledWith(tpHtml, 'title="暂未实现：边框和底纹（留 W3-2 表格样式波次）"'), '边框和底纹子对话框应禁用+说明');
+ok(disabledWith(tpCellHtml, 'title="暂未实现：单元格选项（边距/间距，留 W3-2）"'), '单元格选项子对话框应禁用+说明');
+ok(tpHtml.includes('确定') && tpHtml.includes('取消'), '表格属性底部按钮齐全');
+// 6. 拆分/删除/插入对话框
+const scHtml = renderToStaticMarkup(React.createElement(SplitCellDialog, { onApply: noop, onClose: noop }));
+for (const f of ['拆分列数', '拆分行数', '拆分前合并单元格']) ok(scHtml.includes(`aria-label="${f}"`), `拆分单元格对话框缺控件：${f}`);
+const dcHtml = renderToStaticMarkup(React.createElement(DeleteCellsDialog, { onApply: noop, onClose: noop }));
+for (const t of ['右侧单元格左移', '下方单元格上移', '删除整行', '删除整列']) ok(dcHtml.includes(t), `删除单元格对话框缺选项：${t}`);
+const itHtml = renderToStaticMarkup(React.createElement(InsertTableDialogEx, {
+  defaultCols: 3, defaultRows: 3, rememberDefault: false, onInsert: noop, onClose: noop,
+}));
+for (const f of ['列数', '行数', '固定列宽', '根据内容调整表格', '根据窗口调整表格', '为新表格记忆此尺寸']) {
+  ok(itHtml.includes(`aria-label="${f}"`), `插入表格对话框缺控件：${f}`);
+}
+// 7. 编辑器命令层与模型变换接线
+ok(tableOpsSrcV19.includes('mergeTableRegion') && tableOpsSrcV19.includes('splitTableCell') && tableOpsSrcV19.includes('deleteTableCells'), 'tableOps 应调用纯模型变换');
+ok(tableOpsSrcV19.includes('selectedRect') && tableOpsSrcV19.includes('CellSelection'), 'tableOps 应基于 CellSelection 矩形');
+ok(tableModelSrcV19.includes('export function mergeTableRegion'), '纯模型变换导出');
+ok(extensionsSrcV19.includes('TypDocTableView') && extensionsSrcV19.includes('verticalAlign') && extensionsSrcV19.includes('altTitle'), 'TipTap 扩展应注册表格字段真源属性');
+ok(editorSrcV18.includes('tableApi={tableApi}') && editorSrcV18.includes('TableContextMenu'), 'EditorPage 应接线表格上下文选项卡与右键菜单');
+ok(editorSrcV18.includes("ribbonTab === 'table-design' || ribbonTab === 'table-layout'"), '光标离开表格时上下文选项卡应自动收起');
+ok(editorSrcV18.includes('InsertTableDialogEx') && !editorSrcV18.includes('<InsertTableDialog '), '插入表格对话框应升级为带自动调整的版本');
+ok(editorSrcV18.includes('tableInsertRemember') && editorSrcV18.includes('onApplySettingsPatch?.({'), '记忆尺寸应写入应用设置（不进 .typz）');
+ok(editorSrcV18.includes("e.preventDefault()") && editorSrcV18.includes('setTableCtxMenu'), '表格右键菜单应 preventDefault 并弹出');
+
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量 + v0.1.9 表格进阶)`);

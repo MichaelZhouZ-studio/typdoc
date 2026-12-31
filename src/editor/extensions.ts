@@ -8,7 +8,8 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import Underline from '@tiptap/extension-underline';
 import StarterKit from '@tiptap/starter-kit';
-import { TableKit } from '@tiptap/extension-table';
+import { Table, TableRow, TableCell, TableHeader, TableView, updateColumns } from '@tiptap/extension-table';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { computeRevisionDiff, flattenTextWithPositions } from './revisionDiff';
 
 export interface TrackChangesState {
@@ -496,6 +497,164 @@ export const TrackChanges = (state: TrackChangesState) =>
     },
   });
 
+/* ============================================================================
+ * v0.1.9 表格进阶：Word 对标字段真源（编辑器侧）
+ * - 表格：tableWidth / tableAlign / indentLeftPt / textWrap（环绕，仅 sidecar）
+ * - 行：rowHeightPt / rowHeightRule('min'|'fixed') / allowBreakAcrossPages（仅 sidecar）/ headerRepeat
+ * - 单元格：colspan/rowspan/colwidth（TipTap 原生）+ verticalAlign / altTitle / altDescription / textDirection
+ * 序列化/反解析与 tableModel.ts / typstModel.ts 共用同一套 attrs 约定。
+ * ========================================================================== */
+
+const PX_PER_PT = 96 / 72;
+
+/** 表格节点视图：在 TipTap TableView 基础上渲染对齐/宽度/缩进（attrs 变化时重建视图）。 */
+class TypDocTableView extends TableView {
+  constructor(node: ProseMirrorNode, cellMinWidth: number, view?: unknown, HTMLAttributes: Record<string, unknown> = {}) {
+    super(node as never, cellMinWidth, view as never, HTMLAttributes as never);
+    this.applyTableStyle(node);
+  }
+
+  override update(node: ProseMirrorNode): boolean {
+    if (!node.sameMarkup(this.node)) return false;
+    this.node = node;
+    updateColumns(node as never, this.colgroup, this.table, this.cellMinWidth);
+    this.applyTableStyle(node);
+    return true;
+  }
+
+  /** 对齐方式 → margin；指定宽度 → width（updateColumns 之后覆写，保持列宽协商不冲突）。 */
+  private applyTableStyle(node: ProseMirrorNode): void {
+    const table = this.table;
+    const tw = node.attrs.tableWidth as { value: number; unit: string } | null | undefined;
+    if (tw && Number(tw.value) > 0) {
+      table.style.width = `${Number(tw.value)}${String(tw.unit)}`;
+      table.style.minWidth = '';
+    }
+    const align = node.attrs.tableAlign as string | null | undefined;
+    if (align === 'center') {
+      table.style.marginLeft = 'auto';
+      table.style.marginRight = 'auto';
+    } else if (align === 'right') {
+      table.style.marginLeft = 'auto';
+      table.style.marginRight = '';
+    } else {
+      table.style.marginRight = '';
+      const indent = Number(node.attrs.indentLeftPt);
+      table.style.marginLeft = Number.isFinite(indent) && indent > 0 ? `${(indent * PX_PER_PT).toFixed(2)}px` : '';
+    }
+    table.dataset.tableAlign = align ?? 'left';
+  }
+}
+
+export const TypDocTable = Table.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      tableWidth: { default: null },
+      tableAlign: { default: null },
+      indentLeftPt: { default: null },
+      textWrap: { default: null },
+    };
+  },
+  renderHTML({ node }) {
+    const tw = node.attrs.tableWidth as { value: number; unit: string } | null;
+    const width = tw && Number(tw.value) > 0 ? `width:${Number(tw.value)}${String(tw.unit)}` : '';
+    return ['table', { 'data-table-align': String(node.attrs.tableAlign ?? 'left'), ...(width ? { style: width } : {}) }, 0];
+  },
+});
+
+export const TypDocTableRow = TableRow.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      rowHeightPt: { default: null },
+      rowHeightRule: { default: null },
+      allowBreakAcrossPages: { default: null },
+      headerRepeat: { default: null },
+    };
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const h = Number(node.attrs.rowHeightPt);
+    const rule = node.attrs.rowHeightRule;
+    const style =
+      Number.isFinite(h) && h > 0
+        ? `height:${(h * PX_PER_PT).toFixed(2)}px;${rule === 'fixed' ? '' : ''}`
+        : '';
+    return [
+      'tr',
+      {
+        ...(style ? { style } : {}),
+        ...(node.attrs.allowBreakAcrossPages === false ? { 'data-allow-break': 'false' } : {}),
+        ...(node.attrs.headerRepeat === false ? { 'data-header-repeat': 'false' } : {}),
+        ...HTMLAttributes,
+      },
+      0,
+    ];
+  },
+});
+
+export const TypDocTableCell = TableCell.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      verticalAlign: {
+        default: null,
+        parseHTML: (element) => {
+          const v = (element as HTMLElement).style?.verticalAlign;
+          return v === 'middle' || v === 'bottom' || v === 'top' ? v : null;
+        },
+        renderHTML: (attrs) => (attrs.verticalAlign ? { style: `vertical-align:${attrs.verticalAlign}` } : {}),
+      },
+      altTitle: {
+        default: null,
+        parseHTML: (element) => (element as HTMLElement).getAttribute?.('data-alt-title'),
+        renderHTML: (attrs) => (attrs.altTitle ? { 'data-alt-title': String(attrs.altTitle) } : {}),
+      },
+      altDescription: {
+        default: null,
+        parseHTML: (element) => (element as HTMLElement).getAttribute?.('data-alt-description'),
+        renderHTML: (attrs) => (attrs.altDescription ? { 'data-alt-description': String(attrs.altDescription) } : {}),
+      },
+      textDirection: {
+        default: null,
+        parseHTML: (element) => ((element as HTMLElement).style?.writingMode ?? '').startsWith('vertical') ? 'ttb' : null,
+        renderHTML: (attrs) => (attrs.textDirection === 'ttb' ? { style: `writing-mode:vertical-rl` } : {}),
+      },
+    };
+  },
+});
+
+export const TypDocTableHeader = TableHeader.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      verticalAlign: {
+        default: null,
+        parseHTML: (element) => {
+          const v = (element as HTMLElement).style?.verticalAlign;
+          return v === 'middle' || v === 'bottom' || v === 'top' ? v : null;
+        },
+        renderHTML: (attrs) => (attrs.verticalAlign ? { style: `vertical-align:${attrs.verticalAlign}` } : {}),
+      },
+      altTitle: {
+        default: null,
+        parseHTML: (element) => (element as HTMLElement).getAttribute?.('data-alt-title'),
+        renderHTML: (attrs) => (attrs.altTitle ? { 'data-alt-title': String(attrs.altTitle) } : {}),
+      },
+      altDescription: {
+        default: null,
+        parseHTML: (element) => (element as HTMLElement).getAttribute?.('data-alt-description'),
+        renderHTML: (attrs) => (attrs.altDescription ? { 'data-alt-description': String(attrs.altDescription) } : {}),
+      },
+      textDirection: {
+        default: null,
+        parseHTML: (element) => ((element as HTMLElement).style?.writingMode ?? '').startsWith('vertical') ? 'ttb' : null,
+        renderHTML: (attrs) => (attrs.textDirection === 'ttb' ? { style: `writing-mode:vertical-rl` } : {}),
+      },
+    };
+  },
+});
+
 export function editorExtensions(trackChanges?: TrackChangesState) {
   return [
     StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
@@ -506,8 +665,11 @@ export function editorExtensions(trackChanges?: TrackChangesState) {
     Link.configure({ openOnClick: false, autolink: false }),
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     TypstImage,
-    // 表格基础：行/列/单元格由 TipTap 管理；不做合并单元格、嵌套表格或复杂边框
-    TableKit.configure({ table: { resizable: false } }),
+    // 表格进阶（v0.1.9）：Word 对标字段真源 + 合并/拆分/嵌套/列宽行高
+    TypDocTable.configure({ resizable: false, View: TypDocTableView as never }),
+    TypDocTableRow,
+    TypDocTableHeader,
+    TypDocTableCell,
     VerbatimBlock,
     CommentMark,
     SuggestionMark,
