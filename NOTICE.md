@@ -26,10 +26,11 @@
 | Microsoft Word 官方产品帮助（审阅、修订、批注公开文档，如「在 Word 中跟踪更改」） | 文档参考（只读思路，未复制文本/截图/图标） | v0.1.2 Word 式审阅与批注重构的交互思路：修订开启后直接编辑、插入下划线/删除删除线、逐条及全部接受/拒绝、批注卡片锚定正文高亮、Ribbon 分组与提示条位置 |
 | [`flatflax/typst-editor`](https://github.com/flatflax/typst-editor) | 未确认（仓库未展示明确 `LICENSE`，引入具体代码前须核对） | 只读思路：ProseMirror ↔ Typst 往返测试覆盖支持子集、raw-source 节点回退、编译失败保留上次成功渲染并显示诊断、原生文件保存/关闭保护 |
 | [`Explosion-Scratch/typst-wysiwyg`](https://github.com/Explosion-Scratch/typst-wysiwyg) | 未确认（仓库 `main/LICENSE` 返回 404，仅只读思路） | 只读思路：源码与渲染解耦、增量渲染、富错误下编辑器仍可用、页面/大纲/版本历史交互 |
+| [`Explosion-Scratch/typst-wysiwyg`](https://github.com/Explosion-Scratch/typst-wysiwyg)（液态玻璃视觉） | 未确认（仅观察视觉语言，未复制代码） | v0.1.5 液态玻璃双色皮肤：提取「半透明表面 + backdrop-filter 模糊 + 高光边框 + 柔和阴影」token 思路，全部 CSS 自写（见 `docs/ui-borrowing.md` 第 3 节） |
 
 ## 第三方运行依赖（主要）
 
-- Tauri 2 / `tauri-plugin-dialog`：Apache-2.0 或 MIT（双许可）
+- Tauri 2 / `tauri-plugin-dialog` / `tauri-plugin-single-instance`：Apache-2.0 或 MIT（双许可）
 - React / React DOM：MIT
 - TipTap / ProseMirror（`@tiptap/core`、`@tiptap/pm`、`@tiptap/starter-kit` 及扩展）：MIT
 - Rust crates：`typst` / `typst-pdf` / `typst-svg` / `typst-kit` 0.13.1（Apache-2.0）、

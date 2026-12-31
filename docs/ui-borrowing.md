@@ -1,4 +1,4 @@
-# UI 皮肤借鉴与复刻记录（v0.1.4）
+# UI 皮肤借鉴与复刻记录（v0.1.5 更新液态玻璃）
 
 > 参考项目仅用于对照布局/交互与 token 组织思路，不复制代码、不复制微软 Word 商标/截图/专有图标。
 > 图标使用 Fluent UI System Icons（MIT，`@fluentui/react-icons`）；来源登记见 `NOTICE.md`。
@@ -22,6 +22,37 @@
 - **首帧防闪烁**：`index.html` 内联脚本读取 `localStorage` 主题并立即设置 `data-theme`；加载完成后再同步系统主题缓存。
 - **死样式清理**：删除 `Sidebar.tsx` 与 `.sidebar/.brand/.nav-item/.ribbon-*` 遗留规则。
 
-## 3. 明确不复制
+## 3. 液态玻璃 / 毛玻璃双色视觉（v0.1.5 提取）
+
+> 来源：`Explosion-Scratch/typst-wysiwyg`（许可证未确认，仅观察其 Fro/Frosted 双色皮肤思路：半透明表面 + `backdrop-filter` 模糊 + 柔和阴影 + 多层描边，浅/深两套；**只提取视觉 token 思路，不复制其 CSS/组件代码**）。
+> 另参考 Apple Liquid Glass / Windows Acrylic 公开设计语义（不涉及代码）。
+
+### 3.1 语义 token（`src/styles/tokens.css`）
+
+| token | 浅色玻璃（`glass-light`） | 深色玻璃（`glass-dark`） | 用途 |
+|---|---|---|---|
+| `--glass-surface` | `rgba(255,255,255,.55)` | `rgba(30,41,59,.55)` | Ribbon/面板/状态栏主表面 |
+| `--glass-surface-strong` | `rgba(255,255,255,.74)` | `rgba(30,41,59,.72)` | 弹出层/输入框/选中卡片 |
+| `--glass-border` | `rgba(255,255,255,.65)` | `rgba(255,255,255,.14)` | 高光描边 |
+| `--glass-shadow` | `0 8px 32px rgba(31,58,110,.12)` | `0 8px 32px rgba(0,0,0,.45)` | 浮层柔和阴影 |
+| `--glass-blur` | `22px` | `26px` | `backdrop-filter` 模糊半径 |
+| `--glass-tint-a/b/c` | 蓝/紫/青 低饱和渐变光斑 | 深蓝/靛/青 暗色光斑 | 页面背景 mesh 渐变 |
+| `--glass-saturate` | `1.5` | `1.35` | 背景饱和度增强 |
+
+浅/深两套玻璃皮肤作为 **可切换皮肤** 加入主题系统（`ThemeMode` 新增 `glass-light` / `glass-dark`），
+与 `light` / `dark` / `auto` / `classic-blue` 并存；`auto` 仍解析为系统明暗的普通主题。
+首帧防闪烁：`index.html` 预应用脚本把新增值原样写入 `data-theme`，无需额外逻辑即可生效。
+
+### 3.2 落地范围
+
+- `body`：三处 `radial-gradient` 光斑叠底（`background-attachment: fixed`），随主题切换明暗。
+- `.w-ribbon` / `.w-tab-row` / `.word-start-nav` / `.nav-panel` / `.side-panel` / `.editor-statusbar` / `.track-changes-bar` / `.ruler`：
+  `background: var(--glass-surface)` + `backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate))` + 1px 高光边框 + 柔和阴影。
+- `.paper`（纸张）保持高不透明度（`rgba(255,255,255,.94)` / 深色 `#1c2028`），保证正文可读性不被背景干扰。
+- 按钮/输入框/卡片：`--card`、`--input-bg`、`--hover` 在玻璃皮肤下改为半透明，边框使用 `--glass-border`。
+- 旧主题（浅色/深色/经典蓝）无 `--glass-*` 依赖，保持 v0.1.4 视觉不回退。
+
+## 4. 明确不复制
 
 - 不复制微软 Word 的 logo、产品图标、界面截图或专有资源；不整体套用参考项目源码；仅保持布局语义与交互结构一致。
+- 液态玻璃皮肤只借鉴“半透明 + 模糊 + 高光边框 + 柔和阴影”的视觉语言，所有 CSS 为自写。
