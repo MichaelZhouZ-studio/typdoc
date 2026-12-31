@@ -22,6 +22,8 @@ interface NavPanelProps {
   searchResults: string[];
   onJumpText: (text: string) => void;
   onJumpPage: (page: number) => void;
+  /** 阶段 B：真实渲染每页 SVG，用于页面缩略图（可选） */
+  pageSvgs?: string[];
   onClose?: () => void;
 }
 
@@ -35,6 +37,7 @@ export function NavigationPanel({
   searchResults,
   onJumpText,
   onJumpPage,
+  pageSvgs,
   onClose,
 }: NavPanelProps) {
   return (
@@ -87,8 +90,19 @@ export function NavigationPanel({
           ))}
         {tab === 'pages' &&
           Array.from({ length: Math.max(1, pageCount) }, (_, idx) => (
-            <button key={idx} type="button" className="nav-item-row" onClick={() => onJumpPage(idx + 1)}>
-              第 {idx + 1} 页
+            <button
+              key={idx}
+              type="button"
+              className="nav-item-row nav-page-thumb"
+              title={`跳转到第 ${idx + 1} 页`}
+              onClick={() => onJumpPage(idx + 1)}
+            >
+              {pageSvgs && pageSvgs[idx] ? (
+                <span className="nav-page-thumb-svg" aria-hidden="true" dangerouslySetInnerHTML={{ __html: pageSvgs[idx] }} />
+              ) : (
+                <span className="nav-page-thumb-empty">第 {idx + 1} 页</span>
+              )}
+              <span className="nav-page-thumb-label">第 {idx + 1} 页</span>
             </button>
           ))}
         {tab === 'results' && (
@@ -196,7 +210,7 @@ export function SidePanel({
   const tabs: { key: SideTab; label: string; badge?: number }[] = [
     { key: 'comments', label: '批注', badge: comments.length },
     { key: 'review', label: '审阅', badge: pending.length },
-    { key: 'preview', label: '预览' },
+    { key: 'preview', label: '编译结果' },
     { key: 'history', label: '版本历史', badge: snapshots.length },
   ];
 

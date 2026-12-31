@@ -18,8 +18,9 @@ const entry = `
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Ribbon } from './src/components/Ribbon.tsx';
-import { SidePanel } from './src/components/EditorSidePanels.tsx';
-export { React, renderToStaticMarkup, Ribbon, SidePanel };
+import { NavigationPanel, SidePanel } from './src/components/EditorSidePanels.tsx';
+import { PageRenderLayer } from './src/components/PageRenderLayer.tsx';
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer };
 `;
 
 const out = buildSync({
@@ -34,7 +35,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, React } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -56,6 +57,11 @@ const ribbonProps = {
   onInsertImage: noop, onInsertLink: noop, onInsertTable: noop, onFind: noop, onReplace: noop,
   onPrint: noop, onExportPdf: noop, onSave: noop, onSaveAs: noop, onBack: noop,
   onOpenBackstage: noop, onNotify: noop,
+  renderMode: 'underlay', onRenderModeChange: noop, renderOpacity: 45, onRenderOpacityChange: noop,
+  showGrid: false, onToggleGrid: noop, designId: 'classic', onApplyDesign: noop, onApplyLayout: noop,
+  onInsertMath: noop, onInsertFootnote: noop, onInsertToc: noop, onInsertPageBreak: noop,
+  onInsertCrossRef: noop, onInsertBibliography: noop, onImageWidth: noop, onImageCaption: noop,
+  onOpenHelp: noop, onOpenShortcuts: noop, onOpenFeedback: noop, onOpenDocs: noop,
 };
 const renderRibbon = (patch) => renderToStaticMarkup(React.createElement(Ribbon, { ...ribbonProps, ...patch }));
 
@@ -90,9 +96,41 @@ ok(disabledWith(home, 'title="尚未实现：无间隔样式"'), '未实现的�
 
 // 4. 插入 / 视图 / 审阅选项卡分组
 const insert = renderRibbon({ tab: 'insert' });
-for (const g of ['表格', '插图', '链接']) ok(insert.includes(`<span>${g}</span>`), `插入选项卡缺少分组：${g}`);
+for (const g of ['表格', '插图与对象', '页面与引用', '加载项（仅入口）']) ok(insert.includes(`<span>${g}</span>`), `插入选项卡缺少分组：${g}`);
+for (const b of ['公式', '脚注', '链接', '交叉引用', '目录', '分页符', '参考文献']) ok(insert.includes(`aria-label="${b}"`), `插入选项卡缺少点亮按钮：${b}`);
+ok(disabledWith(insert, 'title="尚未实现：第三方加载项，仅保留入口"'), '第三方加载项只留禁用入口');
 const view = renderRibbon({ tab: 'view' });
-for (const g of ['导航面板', '标尺', '实时预览', '全屏']) ok(view.includes(`aria-label="${g}"`), `视图选项卡缺少：${g}`);
+for (const g of ['导航面板', '标尺', '网格', '编译结果', '全屏', '底图叠影', '分页视图', '关闭底图', '缩小', '放大']) ok(view.includes(`aria-label="${g}"`), `视图选项卡缺少：${g}`);
+ok(view.includes('真实渲染（阶段 B 原型）'), '视图选项卡应有阶段 B 真实渲染分组');
+ok(view.includes('type="range"') && view.includes('底图透明度'), '视图选项卡应有底图透明度滑块');
+const designTab = renderRibbon({ tab: 'design' });
+for (const preset of ['经典蓝', '水墨', '松石绿', '朱砂', '紫藤']) ok(designTab.includes(`aria-label="${preset}"`), `设计选项卡缺少预设：${preset}`);
+const layoutTab = renderRibbon({ tab: 'layout' });
+for (const g of ['页面设置', '页边距', '分栏', '段落']) ok(layoutTab.includes(`<span>${g}</span>`), `布局选项卡缺少分组：${g}`);
+for (const b of ['A4', 'B5', 'Letter', '横向', '2栏', '缩进2em', '段距0.8']) ok(layoutTab.includes(`aria-label="${b}"`), `布局选项卡缺少按钮：${b}`);
+const refsTab = renderRibbon({ tab: 'references' });
+for (const g of ['目录', '脚注', '题注与交叉引用', '参考文献']) ok(refsTab.includes(`<span>${g}</span>`), `引用选项卡缺少分组：${g}`);
+const helpTab = renderRibbon({ tab: 'help' });
+for (const b of ['快速上手', '快捷键', '项目文档', '反馈问题']) ok(helpTab.includes(`aria-label="${b}"`), `帮助选项卡缺少：${b}`);
+// 阶段 B：真实渲染层按页渲染并显示模式/透明度
+const layer = renderToStaticMarkup(React.createElement(PageRenderLayer, {
+  pages: [{ index: 0, svg: '<svg id="p0"></svg>', widthPt: 595.28, heightPt: 841.89 }, { index: 1, svg: '<svg id="p1"></svg>', widthPt: 595.28, heightPt: 841.89 }],
+  mode: 'underlay', opacity: 45, zoom: 100,
+}));
+ok(layer.includes('page-render-layer mode-underlay'), '真实渲染层应输出 underlay 模式容器');
+ok(layer.includes('data-page-count="2"') && layer.includes('<svg id="p0">') && layer.includes('<svg id="p1">'), '真实渲染层应按页输出 SVG');
+ok(layer.includes('opacity:0.45'), '底图叠影透明度应作用于渲染层');
+ok(layer.includes('width:794px') && layer.includes('height:1123px'), '页面帧尺寸应来自真实 pt 几何（A4 → 794×1123px）');
+const layerPages = renderToStaticMarkup(React.createElement(PageRenderLayer, { pages: [{ index: 0, svg: '<svg/>', widthPt: 595.28, heightPt: 841.89 }], mode: 'pages', opacity: 45, zoom: 50 }));
+ok(layerPages.includes('mode-pages') && layerPages.includes('opacity:1') && layerPages.includes('width:397px'), '分页视图应 100% 不透明并按缩放输出尺寸');
+ok(renderToStaticMarkup(React.createElement(PageRenderLayer, { pages: [], mode: 'underlay', opacity: 45, zoom: 100 })) === '', '无真实渲染页时不输出层');
+// 导航面板：页面缩略图使用真实渲染 SVG，回退为页码
+const navWithThumbs = renderToStaticMarkup(React.createElement(NavigationPanel, {
+  tab: 'pages', onTabChange: noop, headings: [], pageCount: 2, searchQuery: '', onSearchChange: noop,
+  searchResults: [], onJumpText: noop, onJumpPage: noop, pageSvgs: ['<svg id="t0"></svg>', ''],
+}));
+ok(navWithThumbs.includes('nav-page-thumb-svg') && navWithThumbs.includes('<svg id="t0">'), '页面缩略图应渲染真实 SVG');
+ok(navWithThumbs.includes('nav-page-thumb-empty'), '无 SVG 的页面应回退为页码占位');
 const review = renderRibbon({ tab: 'review' });
 for (const g of ['批注', '修订', '修订处理']) ok(review.includes(`<span>${g}</span>`), `审阅选项卡缺少分组：${g}`);
 for (const b of ['全部接受', '全部拒绝', '修订开关']) ok(review.includes(`aria-label="${b}"`), `审阅选项卡缺少按钮：${b}`);
@@ -145,4 +183,4 @@ const diagHtml = renderSide({ tab: 'preview', compileOk: false, errors: ['第 1 
 ok(diagHtml.includes('失败（1 个错误）') && diagHtml.includes('错误（预览保留上次成功结果）'), '编译失败需明确显示错误并保留上次预览');
 ok(diagHtml.includes('警告（不影响预览生成）'), '警告需与错误分开列出');
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 分组/禁用态 + 侧栏审阅/批注/诊断组件级渲染)`);
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/禁用态 + 侧栏审阅/批注/诊断 + 阶段 B 真实渲染层/缩略图组件级渲染)`);

@@ -5,6 +5,8 @@ import type { EditMode, RibbonTab } from '../components/Ribbon';
 import { FindReplacePanel, InsertTableDialog } from '../components/FindReplacePanel';
 import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
+import { PageRenderLayer } from '../components/PageRenderLayer';
+import { CrossReferenceDialog, HelpDialog, PromptDialog } from '../components/InsertDialogs';
 import { WordIcon } from '../components/FluentIcons';
 import type { BackstageSection } from '../pages/BackstagePage';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
@@ -19,7 +21,10 @@ import { anchorForRange, collectMarkRanges, locateComment as locateCommentAnchor
 import { lineDiff } from '../editor/textDiff';
 import type { DiffLine } from '../editor/textDiff';
 import {
+  applyDesignToPreamble,
+  applyLayoutToPreamble,
   applySettingsToPreamble,
+  designFromPreamble,
   documentTypographyFromPreamble,
   hydrateImageNodes,
   preambleFromSettings,
@@ -28,14 +33,18 @@ import {
   serializeModelToTypst,
   validateTypstBalance,
 } from '../editor/typstModel';
-import type { DocNode } from '../editor/typstModel';
+import type { DocNode, LayoutOptions } from '../editor/typstModel';
+import { parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
+import type { RenderStageMode } from '../editor/pageGeometry';
 import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
 import type {
   CommentItem,
   DocumentFile,
   EditorGuard,
+  PageRender,
   Settings,
+  ShortcutItem,
   SidecarData,
   SnapshotInfo,
   SuggestionItem,
@@ -154,6 +163,16 @@ export function EditorPage({
   // 右侧面板默认 280px，可拖拽调宽、可关闭；窄窗时由 CSS 收缩而不自动折叠
   const [sideWidth, setSideWidth] = useState(280);
   const [showTrackBar, setShowTrackBar] = useState(true);
+  // 阶段 B：真实 Typst 渲染校准（底图叠影 / 分页视图 / 关闭）与网格
+  const [renderPages, setRenderPages] = useState<PageRender[]>([]);
+  const [renderMode, setRenderMode] = useState<RenderStageMode>('underlay');
+  const [renderOpacity, setRenderOpacity] = useState(45);
+  const [renderElapsedMs, setRenderElapsedMs] = useState(0);
+  const [renderTruncated, setRenderTruncated] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const [dialog, setDialog] = useState<null | 'link' | 'math' | 'footnote' | 'caption' | 'crossref' | 'bibliography' | 'help' | 'shortcuts'>(null);
+  const [shortcuts, setShortcuts] = useState<ShortcutItem[]>([]);
+  const canvasScrollRef = useRef<HTMLDivElement>(null);
   const [commentDraft, setCommentDraft] = useState<{ id: string; quote: string; body: string } | null>(null);
   const [showNav, setShowNav] = useState(settings.showNavPanel);
   const [showRuler, setShowRuler] = useState(settings.showRuler);
@@ -202,6 +221,13 @@ export function EditorPage({
   useEffect(() => {
     setSelection(computeSelectionState(editorRef.current, docTypography));
   }, [docTypography]);
+
+  const pageLayout = useMemo(() => parsePageLayout(preamble), [preamble]);
+  const paperGeometry = useMemo(
+    () => resolvePaperGeometry(renderPages, pageLayout, pageCount),
+    [renderPages, pageLayout, pageCount],
+  );
+  const designId = useMemo(() => designFromPreamble(preamble), [preamble]);
 
   const sidecar = useCallback((): SidecarData | null => {
     if (comments.length === 0 && suggestions.length === 0 && mode === 'edit' && !editorRef.current) return null;
@@ -302,6 +328,39 @@ export function EditorPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, currentSource, sidecar, onRegisterGuard, settings, docTitle, onNotify, fonts]);
 
+  const handlePasteImage = useCallback(
+    async (file: File) => {
+      if (mode === 'view') return;
+      const assetsDir = doc.assetsDir ?? null;
+      if (!assetsDir) {
+        onNotify('当前文档没有 assets 目录（请先保存文档一次），无法粘贴图片');
+        return;
+      }
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('读取剪贴板图片失败'));
+          reader.readAsDataURL(file);
+        });
+        const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const asset = await bridge.saveImageData(assetsDir, dataUrl, ext);
+        editorRef.current
+          ?.chain()
+          .focus()
+          .insertContent({ type: 'image', attrs: { src: asset.dataUrl, relPath: asset.relPath } })
+          .run();
+        setDirty(true);
+        setSaveStatus('未保存');
+        setEditorTick((n) => n + 1);
+        onNotify(`已粘贴图片：${asset.relPath}`);
+      } catch (e) {
+        onNotify(`粘贴图片失败：${String(e)}`);
+      }
+    },
+    [doc.assetsDir, mode, onNotify],
+  );
+
   // 记录曾在文档中出现过修订标记的 id：用于区分「刚恢复尚未挂标记」与「已被接受/拒绝/撤销」的未决项
   const seenRevisionRef = useRef<Set<string>>(new Set());
 
@@ -317,6 +376,9 @@ export function EditorPage({
         setDirty(true);
         setSaveStatus('未保存');
         setEditorTick((n) => n + 1);
+      },
+      onPasteImage: (file) => {
+        void handlePasteImage(file);
       },
       onTransaction: (transaction) => {
         // 单一审阅状态源：每次文档变化都从编辑器中的 typdocSuggestion 标记实时派生修订列表，
@@ -469,6 +531,19 @@ export function EditorPage({
           setCompileOk(false);
           setCompileErrors([String(e)]);
           setCompileWarnings([]);
+        });
+      // 阶段 B：逐页真实渲染（失败保留上次成功的 pages 与画布几何，不覆盖）
+      void bridge
+        .compilePages(currentSource(), doc.assetsDir)
+        .then((res) => {
+          if (res.ok && res.pages.length > 0) {
+            setRenderPages(res.pages);
+            setRenderElapsedMs(res.elapsedMs);
+            setRenderTruncated(res.truncated);
+          }
+        })
+        .catch(() => {
+          // mock 或不支持 compile_pages 时静默回退 CSS 画布
         });
     }, 450);
     return () => window.clearTimeout(timer);
@@ -936,6 +1011,62 @@ export function EditorPage({
     [suggestions, applySuggestionDecision, onNotify],
   );
 
+  // 帮助/快捷键对话框打开时加载快捷键清单
+  useEffect(() => {
+    if ((dialog === 'help' || dialog === 'shortcuts') && shortcuts.length === 0) {
+      void bridge.getShortcuts().then(setShortcuts).catch(() => {});
+    }
+  }, [dialog, shortcuts.length]);
+
+  const applyDesign = useCallback((id: string) => {
+    setPreamble((prev) => applyDesignToPreamble(prev, id));
+    setDirty(true);
+    setSaveStatus('未保存');
+    setEditorTick((n) => n + 1);
+    onNotify(`已应用文档主题预设：${id}（写入 preamble 的 #show 规则）`);
+  }, [onNotify]);
+
+  const applyLayout = useCallback((options: LayoutOptions) => {
+    setPreamble((prev) => applyLayoutToPreamble(prev, options));
+    setDirty(true);
+    setSaveStatus('未保存');
+    setEditorTick((n) => n + 1);
+    onNotify('已更新布局设置（#set page / #set par）');
+  }, [onNotify]);
+
+  const insertBlockNode = useCallback((node: Record<string, unknown>, message: string) => {
+    const editor = editorRef.current;
+    if (!editor || mode === 'view') return;
+    editor.chain().focus().insertContent(node as never).run();
+    setDirty(true);
+    setSaveStatus('未保存');
+    setEditorTick((n) => n + 1);
+    onNotify(message);
+  }, [mode, onNotify]);
+
+  const applyImageWidth = useCallback((width: string | null) => {
+    const editor = editorRef.current;
+    if (!editor || mode === 'view') return;
+    if (!editor.isActive('image')) {
+      onNotify('请先单击选中一张图片，再设置宽度');
+      return;
+    }
+    editor.chain().focus().updateAttributes('image', { width }).run();
+    setDirty(true);
+    setSaveStatus('未保存');
+    setEditorTick((n) => n + 1);
+    onNotify(width ? `图片宽度已设为 ${width}` : '图片宽度已恢复 100%');
+  }, [mode, onNotify]);
+
+  const jumpToPage = useCallback((p: number) => {
+    const scroller = canvasScrollRef.current;
+    const frameHeight = paperGeometry.heightPx + 24;
+    if (scroller) {
+      scroller.scrollTo({ top: Math.max(0, (p - 1) * frameHeight * (zoom / 100) - 16), behavior: 'smooth' });
+    }
+    onNotify(`页面定位：第 ${p} 页（共 ${pageCount} 页）`);
+  }, [paperGeometry.heightPx, zoom, pageCount, onNotify]);
+
   return (
     <div className="editor-shell">
       <Ribbon
@@ -975,10 +1106,7 @@ export function EditorPage({
         }}
         onInsertLink={() => {
           if (mode === 'view') return;
-          const url = window.prompt('链接地址：', 'https://');
-          if (!url) return;
-          editorRef.current?.chain().focus().setLink({ href: url }).run();
-          setDirty(true);
+          setDialog('link');
         }}
         onInsertTable={() => {
           if (mode !== 'view') setInsertTableOpen(true);
@@ -1003,6 +1131,34 @@ export function EditorPage({
         onBack={onBack}
         onOpenBackstage={onOpenBackstage}
         onNotify={onNotify}
+        renderMode={renderMode}
+        onRenderModeChange={setRenderMode}
+        renderOpacity={renderOpacity}
+        onRenderOpacityChange={setRenderOpacity}
+        showGrid={showGrid}
+        onToggleGrid={() => setShowGrid((v) => !v)}
+        designId={designId}
+        onApplyDesign={applyDesign}
+        onApplyLayout={applyLayout}
+        onInsertMath={() => setDialog('math')}
+        onInsertFootnote={() => setDialog('footnote')}
+        onInsertToc={() => insertBlockNode({ type: 'tocBlock' }, '已插入自动目录（#outline），预览中查看效果')}
+        onInsertPageBreak={() => insertBlockNode({ type: 'pageBreak' }, '已插入分页符（#pagebreak）')}
+        onInsertCrossRef={() => setDialog('crossref')}
+        onInsertBibliography={() => setDialog('bibliography')}
+        onImageWidth={applyImageWidth}
+        onImageCaption={() => {
+          if (mode === 'view') return;
+          if (!editorRef.current?.isActive('image')) {
+            onNotify('请先单击选中一张图片，再添加题注');
+            return;
+          }
+          setDialog('caption');
+        }}
+        onOpenHelp={() => setDialog('help')}
+        onOpenShortcuts={() => setDialog('shortcuts')}
+        onOpenDocs={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc#readme').catch(() => onNotify('无法打开外部浏览器'))}
+        onOpenFeedback={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc/issues').catch(() => onNotify('无法打开外部浏览器'))}
       />
 
       {mode === 'review' && showTrackBar && (
@@ -1029,7 +1185,8 @@ export function EditorPage({
             onSearchChange={setSearchQuery}
             searchResults={searchResults}
             onJumpText={jumpToText}
-            onJumpPage={(p) => onNotify(`页面定位：第 ${p} 页（共 ${pageCount} 页）`)}
+            pageSvgs={renderPages.map((p) => p.svg)}
+            onJumpPage={jumpToPage}
             onClose={() => setShowNav(false)}
           />
         )}
@@ -1042,16 +1199,41 @@ export function EditorPage({
               <span style={{ marginLeft: 72 }}>10 cm</span>
             </div>
           )}
-          <div className="canvas-scroll">
+          {renderMode !== 'off' && renderPages.length > 0 && (
+            <div className="stageb-banner" role="status" aria-label="阶段 B 真实渲染状态">
+              <span>
+                阶段 B 原型 · 真实 Typst 渲染校准：{renderMode === 'underlay' ? '底图叠影' : '分页视图'} · {renderPages.length} 页
+                {renderTruncated ? `（共 ${pageCount} 页，仅渲染前 ${renderPages.length} 页）` : ''} · {renderElapsedMs}ms
+                {paperGeometry.calibrated ? ' · 画布几何已按真实页面校准' : ''}
+              </span>
+              <button type="button" className="track-bar-btn" onClick={() => setRenderMode('off')}>关闭底图</button>
+            </div>
+          )}
+          <div className="canvas-scroll" ref={canvasScrollRef}>
             <div
-              className="paper"
+              className={`stage${showGrid ? ' show-grid' : ''}${renderMode === 'underlay' && renderPages.length > 0 ? ' stage-underlay' : ''}`}
               style={{
+                width: `${paperGeometry.widthPx}px`,
                 transform: `scale(${zoom / 100})`,
-                ['--doc-font' as string]: `"${docTypography.font}", "SimSun", "Noto Serif CJK SC", sans-serif`,
-                ['--doc-size' as string]: `${docTypography.sizePt}pt`,
               }}
             >
-              <div ref={hostRef} />
+              {renderPages.length > 0 && (
+                <PageRenderLayer pages={renderPages} mode={renderMode} opacity={renderOpacity} zoom={100} />
+              )}
+              <div
+                className={`paper${renderMode === 'pages' && renderPages.length > 0 ? ' is-hidden' : ''}`}
+                data-calibrated={paperGeometry.calibrated ? 'true' : 'false'}
+                data-render-mode={renderMode}
+                style={{
+                  width: `${paperGeometry.widthPx}px`,
+                  minHeight: `${paperGeometry.heightPx}px`,
+                  padding: `${paperGeometry.marginYPx}px ${paperGeometry.marginXPx}px`,
+                  ['--doc-font' as string]: `"${docTypography.font}", "SimSun", "Noto Serif CJK SC", sans-serif`,
+                  ['--doc-size' as string]: `${docTypography.sizePt}pt`,
+                }}
+              >
+                <div ref={hostRef} />
+              </div>
             </div>
           </div>
           {settings.showStatusBar && (
@@ -1069,6 +1251,14 @@ export function EditorPage({
                 </span>
               </div>
               <div className="w-status-right">
+                <button
+                  type="button"
+                  className="w-status-btn"
+                  title="阶段 B 真实渲染模式：底图叠影 → 分页视图 → 关闭"
+                  onClick={() => setRenderMode((m) => (m === 'underlay' ? 'pages' : m === 'pages' ? 'off' : 'underlay'))}
+                >
+                  真实渲染 · {renderMode === 'underlay' ? '叠影' : renderMode === 'pages' ? '分页' : '关'}
+                </button>
                 <button type="button" className="w-status-btn" onClick={toggleFullscreen} title={fullscreen ? '退出专注模式' : '专注模式'}>
                   <WordIcon name="focus" size={13} /> 专注
                 </button>
@@ -1201,6 +1391,120 @@ export function EditorPage({
           busy={printBusy}
           onPrint={() => void doPrint()}
           onClose={() => setPrintOpen(false)}
+        />
+      )}
+
+      {dialog === 'link' && (
+        <PromptDialog
+          title="插入链接"
+          fields={[
+            { key: 'label', label: '显示文字', placeholder: '留空则直接显示地址' },
+            { key: 'href', label: '链接地址', initial: 'https://', required: true },
+          ]}
+          confirmLabel="插入"
+          onSubmit={(v) => {
+            setDialog(null);
+            const href = v.href.trim();
+            if (!href) return;
+            const label = v.label.trim() || href;
+            const editor = editorRef.current;
+            if (!editor) return;
+            editor.chain().focus().insertContent({ type: 'text', text: label, marks: [{ type: 'link', attrs: { href } }] }).run();
+            setDirty(true);
+            setSaveStatus('未保存');
+            setEditorTick((n) => n + 1);
+            onNotify('已插入链接');
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === 'math' && (
+        <PromptDialog
+          title="插入行内公式"
+          hint="输入 Typst 数学语法（不含两侧 $），例如：x^2 + y^2 = r^2 或 sum_(i=1)^n i"
+          fields={[{ key: 'formula', label: '公式', initial: 'x^2 + y^2 = r^2', required: true }]}
+          confirmLabel="插入公式"
+          onSubmit={(v) => {
+            setDialog(null);
+            const formula = v.formula.trim();
+            if (!formula) return;
+            insertBlockNode({ type: 'typstMath', attrs: { formula } }, '已插入行内公式（序列化为 $...$）');
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === 'footnote' && (
+        <PromptDialog
+          title="插入脚注"
+          hint="脚注内容序列化为 Typst #footnote[...]，由 Typst 自动编号并排到页面底部。"
+          fields={[{ key: 'text', label: '脚注内容', required: true }]}
+          confirmLabel="插入脚注"
+          onSubmit={(v) => {
+            setDialog(null);
+            const text = v.text.trim();
+            if (!text) return;
+            insertBlockNode({ type: 'typstFootnote', attrs: { text } }, '已插入脚注（#footnote）');
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === 'caption' && (
+        <PromptDialog
+          title="图片题注"
+          hint="题注写入 Typst #figure(image(...), caption: [...])；留空则移除题注（恢复为独立 #image）。"
+          fields={[{ key: 'caption', label: '题注文字', placeholder: '例如：图 1 系统架构' }]}
+          confirmLabel="设置题注"
+          onSubmit={(v) => {
+            setDialog(null);
+            const editor = editorRef.current;
+            if (!editor) return;
+            const caption = v.caption.trim() || null;
+            editor.chain().focus().updateAttributes('image', { caption }).run();
+            setDirty(true);
+            setSaveStatus('未保存');
+            setEditorTick((n) => n + 1);
+            onNotify(caption ? `已设置图片题注：${caption}` : '已移除图片题注');
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === 'crossref' && (
+        <CrossReferenceDialog
+          headings={headings}
+          onInsert={(target, label) => {
+            setDialog(null);
+            insertBlockNode({ type: 'typstRef', attrs: { target, label } }, `已插入交叉引用 → ${label}（@${target}）`);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === 'bibliography' && (
+        <PromptDialog
+          title="插入参考文献（基础）"
+          hint="每行一条文献。基础版输出「= 参考文献」+ 编号条目，适合少量引用；完整 .bib 文献库与引用样式留在后续版本。"
+          fields={[{ key: 'entries', label: '文献条目（每行一条）', multiline: true, initial: '作者. 标题. 期刊, 年份.', required: true }]}
+          confirmLabel="插入参考文献"
+          onSubmit={(v) => {
+            setDialog(null);
+            const entries = v.entries.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            if (entries.length === 0) return;
+            insertBlockNode({ type: 'bibliographyBlock', attrs: { entries } }, `已插入参考文献（${entries.length} 条）`);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {(dialog === 'help' || dialog === 'shortcuts') && (
+        <HelpDialog
+          shortcuts={shortcuts}
+          onOpenDocs={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc#readme').catch(() => onNotify('无法打开外部浏览器'))}
+          onOpenFeedback={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc/issues').catch(() => onNotify('无法打开外部浏览器'))}
+          onClose={() => setDialog(null)}
         />
       )}
     </div>

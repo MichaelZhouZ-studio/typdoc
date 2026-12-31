@@ -208,9 +208,161 @@ export const TypstImage = Image.extend({
     return {
       ...this.parent?.(),
       relPath: { default: null },
+      /** 基础缩放：百分比字符串（如 "60%"）或 null（原始尺寸 100%） */
+      width: { default: null },
+      /** 图片题注 → Typst `#figure(image(...), caption: [...])` */
+      caption: { default: null },
+    };
+  },
+  renderHTML({ node }) {
+    const attrs: Record<string, string> = { src: String(node.attrs.src ?? ''), class: 'typst-image' };
+    if (node.attrs.alt) attrs.alt = String(node.attrs.alt);
+    if (node.attrs.width) attrs.style = `width:${String(node.attrs.width)}`;
+    const img: [string, Record<string, string>] = ['img', attrs];
+    if (node.attrs.caption) {
+      return ['figure', { class: 'typst-figure' }, img, ['figcaption', {}, String(node.attrs.caption)]];
+    }
+    return img;
+  },
+  addNodeView() {
+    return ({ node }: { node: { type: { name: string }; attrs: Record<string, unknown> } }) => {
+      const dom = document.createElement('figure');
+      dom.className = 'typst-figure';
+      dom.setAttribute('data-typst-image', 'true');
+      const img = document.createElement('img');
+      img.className = 'typst-image';
+      img.draggable = false;
+      const cap = document.createElement('figcaption');
+      const sync = (n: { attrs: Record<string, unknown> }) => {
+        img.src = String(n.attrs.src ?? '');
+        img.style.width = n.attrs.width ? String(n.attrs.width) : '';
+        img.style.maxWidth = '100%';
+        const caption = n.attrs.caption ? String(n.attrs.caption) : '';
+        cap.textContent = caption;
+        cap.style.display = caption ? '' : 'none';
+        dom.classList.toggle('has-caption', Boolean(caption));
+      };
+      sync(node);
+      dom.append(img, cap);
+      return {
+        dom,
+        update: (updated: { type: { name: string }; attrs: Record<string, unknown> }) => {
+          if (updated.type.name !== 'image') return false;
+          sync(updated);
+          return true;
+        },
+      };
     };
   },
 }).configure({ inline: false, allowBase64: true });
+
+/* ---------- v0.1.5 低风险功能节点（插入/引用）：行内公式、脚注、交叉引用、目录、分页符、参考文献 ---------- */
+
+/** 行内公式：TipTap atom 节点，序列化为 Typst `$ ... $`。 */
+export const TypstMath = Node.create({
+  name: 'typstMath',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { formula: { default: '' } };
+  },
+  parseHTML() {
+    return [{ tag: 'span.typst-math', getAttrs: (el) => ({ formula: (el as HTMLElement).getAttribute('data-formula') ?? (el as HTMLElement).textContent ?? '' }) }];
+  },
+  renderHTML({ node }) {
+    return ['span', { class: 'typst-math', 'data-formula': String(node.attrs.formula ?? ''), title: `公式：$${node.attrs.formula}$` }, `$${node.attrs.formula}$`];
+  },
+});
+
+/** 脚注引用：序列化为 Typst `#footnote[文本]`。 */
+export const TypstFootnote = Node.create({
+  name: 'typstFootnote',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { text: { default: '' } };
+  },
+  parseHTML() {
+    return [{ tag: 'span.typst-footnote', getAttrs: (el) => ({ text: (el as HTMLElement).getAttribute('data-text') ?? '' }) }];
+  },
+  renderHTML({ node }) {
+    return ['span', { class: 'typst-footnote', 'data-text': String(node.attrs.text ?? ''), title: `脚注：${node.attrs.text ?? ''}` }, `[脚注：${node.attrs.text ?? ''}]`];
+  },
+});
+
+/** 交叉引用（标题）：序列化为 Typst `@h-N`，指向按文档顺序编号的标题标签。 */
+export const TypstRef = Node.create({
+  name: 'typstRef',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { target: { default: '' }, label: { default: '' } };
+  },
+  parseHTML() {
+    return [{ tag: 'span.typst-ref', getAttrs: (el) => ({ target: (el as HTMLElement).getAttribute('data-target') ?? '', label: (el as HTMLElement).getAttribute('data-label') ?? '' }) }];
+  },
+  renderHTML({ node }) {
+    const label = String(node.attrs.label || node.attrs.target || '');
+    return ['span', { class: 'typst-ref', 'data-target': String(node.attrs.target ?? ''), 'data-label': String(node.attrs.label ?? ''), title: `交叉引用 → ${label}` }, `→ ${label}`];
+  },
+});
+
+/** 目录：块级原子节点，序列化为 `#outline()`。 */
+export const TocBlock = Node.create({
+  name: 'tocBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  parseHTML() {
+    return [{ tag: 'div.typst-toc' }];
+  },
+  renderHTML() {
+    return ['div', { class: 'typst-toc', 'data-toc': 'true' }, '目录（Typst #outline 自动生成）'];
+  },
+});
+
+/** 分页符：序列化为 `#pagebreak()`。 */
+export const PageBreak = Node.create({
+  name: 'pageBreak',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  parseHTML() {
+    return [{ tag: 'div.page-break-marker' }];
+  },
+  renderHTML() {
+    return ['div', { class: 'page-break-marker', 'data-page-break': 'true' }, '—— 分页符 ——'];
+  },
+});
+
+/** 参考文献（基础）：条目列表，序列化为「= 参考文献」+ 编号段落。 */
+export const BibliographyBlock = Node.create({
+  name: 'bibliographyBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { entries: { default: [] as string[] } };
+  },
+  parseHTML() {
+    return [{ tag: 'div.typst-bibliography' }];
+  },
+  renderHTML({ node }) {
+    const entries = Array.isArray(node.attrs.entries) ? (node.attrs.entries as string[]) : [];
+    return [
+      'div',
+      { class: 'typst-bibliography', 'data-entries': String(entries.length) },
+      ['strong', {}, '参考文献'],
+      ...entries.map((e, i) => ['div', { class: 'typst-bib-entry' }, `${i + 1}. ${e}`] as unknown as string),
+    ];
+  },
+});
 
 function uid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -315,6 +467,12 @@ export function editorExtensions(trackChanges?: TrackChangesState) {
     VerbatimBlock,
     CommentMark,
     SuggestionMark,
+    TypstMath,
+    TypstFootnote,
+    TypstRef,
+    TocBlock,
+    PageBreak,
+    BibliographyBlock,
     ...(trackChanges ? [TrackChanges(trackChanges)] : []),
   ];
 }

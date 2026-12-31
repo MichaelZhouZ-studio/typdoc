@@ -22,6 +22,8 @@ export interface EditorKernelOptions {
   trackChanges?: TrackChangesState;
   onUpdate?: (json: JSONContent) => void;
   onTransaction?: (transaction: Transaction) => void;
+  /** 粘贴剪贴板中的图片文件（插入/图片 粘贴上传）。 */
+  onPasteImage?: (file: File) => void;
 }
 
 export function createEditorKernel(options: EditorKernelOptions): Editor {
@@ -36,6 +38,21 @@ export function createEditorKernel(options: EditorKernelOptions): Editor {
       attributes: {
         class: 'typdoc-editor',
         spellcheck: 'false',
+      },
+      handlePaste: (_view, event) => {
+        const items = event.clipboardData?.items;
+        if (!items || !options.onPasteImage) return false;
+        for (const item of Array.from(items)) {
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              event.preventDefault();
+              options.onPasteImage(file);
+              return true;
+            }
+          }
+        }
+        return false;
       },
     },
   });

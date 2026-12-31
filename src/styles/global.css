@@ -1213,3 +1213,132 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
   .print-modal { box-shadow: none; border: none; max-width: none; max-height: none; }
   .print-preview-sheet { background: #fff; padding: 0; border: none; }
 }
+
+/* ===== v0.1.5 阶段 B：真实渲染校准层 / 编辑覆盖层 / 新增功能节点 ===== */
+.stage {
+  position: relative;
+  flex: 0 0 auto;
+  transform-origin: top center;
+}
+.paper {
+  position: relative;
+  z-index: 1;
+}
+.page-render-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.page-render-frame {
+  position: absolute;
+  left: 0;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+.page-render-frame > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* 底图叠影：编辑纸张透明，真实 Typst 页面从下方透出，文字覆盖其上供校准 */
+.stage.stage-underlay .paper {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.paper.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+.stage.show-grid .paper {
+  background-image:
+    linear-gradient(to right, rgba(47, 111, 237, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(47, 111, 237, 0.12) 1px, transparent 1px);
+  background-size: 37.795px 37.795px;
+}
+.stageb-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 24px;
+  flex: 0 0 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.stageb-banner > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 图片题注 / 公式 / 脚注 / 交叉引用 / 目录 / 分页符 / 参考文献 */
+.paper .ProseMirror .typst-figure {
+  margin: 0.6em 0;
+  text-align: center;
+  text-indent: 0;
+}
+.paper .ProseMirror .typst-figure img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 2px;
+}
+.paper .ProseMirror .typst-figure figcaption {
+  margin-top: 4px;
+  font-size: 0.9em;
+  color: #555;
+  text-indent: 0;
+}
+.paper .ProseMirror .typst-math {
+  font-family: "Cambria Math", Consolas, monospace;
+  background: #f0f4fb;
+  border: 1px solid #cfdcf0;
+  border-radius: 3px;
+  padding: 0 3px;
+  white-space: nowrap;
+}
+.paper .ProseMirror .typst-footnote {
+  color: #2b579a;
+  background: #eaf1fb;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 0.9em;
+}
+.paper .ProseMirror .typst-ref {
+  color: #2b579a;
+  background: #eaf1fb;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 0.92em;
+  white-space: nowrap;
+}
+.paper .ProseMirror .typst-toc,
+.paper .ProseMirror .typst-bibliography {
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin: 0.6em 0;
+  background: #fafbfd;
+  color: #555;
+  text-indent: 0;
+  font-size: 0.95em;
+}
+.paper .ProseMirror .page-break-marker {
+  text-align: center;
+  color: #888;
+  border-top: 1px dashed #b9b6b3;
+  border-bottom: 1px dashed #b9b6b3;
+  margin: 1em 0;
+  padding: 2px 0;
+  font-size: 11px;
+  text-indent: 0;
+  user-select: none;
+}

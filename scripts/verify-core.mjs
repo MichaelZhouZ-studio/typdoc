@@ -71,7 +71,7 @@ const updated = model.applySettingsToPreamble([...original, '#let x = 1'], setti
 const updatedText = updated.join('\n');
 assert.ok(updatedText.includes('"SimSun"'));
 assert.ok(updatedText.includes('zh(4.5)'));
-assert.ok(updatedText.includes('paper: "b5"'));
+assert.ok(updatedText.includes('paper: "iso-b5"'));
 assert.ok(updatedText.includes('#let x = 1'));
 assert.ok(updatedText.includes('#import "@preview/pointless-size:0.1.3"'));
 assert.deepEqual(model.documentTypographyFromPreamble(updated, settings), {
@@ -209,7 +209,7 @@ assert.ok(!appSrc.includes('<main className="main">'), '编辑视图不得无条
 assert.ok(appSrc.includes("view !== 'backstage' && view !== 'editor' &&"), 'main 只应在开始/选项/关于视图渲染');
 assert.ok(appSrc.includes('editor-mount'), '编辑页应通过 editor-mount 占满剩余空间');
 const editorSrc = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
-for (const token of ['editor-workspace', 'canvas-column', 'canvas-scroll', 'className="paper"', '<NavigationPanel', '<SidePanel']) {
+for (const token of ['editor-workspace', 'canvas-column', 'canvas-scroll', 'stage', '<NavigationPanel', '<SidePanel', 'PageRenderLayer', 'stageb-banner', 'paperGeometry']) {
   assert.ok(editorSrc.includes(token), `主工作区缺少结构：${token}`);
 }
 const wordCss = readFileSync(fileURLToPath(new URL('../src/styles/word-ui.css', import.meta.url)), 'utf8');
@@ -223,7 +223,7 @@ assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-hei
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
 assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
-assert.equal(tauriConf.version, '0.1.4');
+assert.equal(tauriConf.version, '0.1.5');
 
 // 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
 const newDocSource = [
@@ -579,7 +579,7 @@ assert.ok(/model\?: unknown/.test(typesSrc), 'SidecarData 需声明 model 快照
 
 // 21.10 构建磁盘纪律：prebuild 守卫、清理过期哈希目录与空间阈值检查存在
 const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-assert.equal(pkg.version, '0.1.4', 'package.json 版本应为 0.1.4');
+assert.equal(pkg.version, '0.1.5', 'package.json 版本应为 0.1.5');
 assert.equal(pkg.scripts.prebuild, 'node scripts/build-guard.mjs', 'npm run build 前必须运行磁盘守卫');
 const guardSrc = readFileSync(fileURLToPath(new URL('../scripts/build-guard.mjs', import.meta.url)), 'utf8');
 for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfsSync', 'rmSync', 'process.exit(1)']) {
@@ -686,4 +686,135 @@ for (const docPath of ['../docs/architecture-plan.md', '../docs/ui-borrowing.md'
   assert.ok(docText.length > 300, `${docPath} 内容不足`);
 }
 
-console.log('verify-core: 22/22 PASS (含 v0.1.2/v0.1.3 回归、审阅实时同步、草稿/双击直达、按钮审计与清理断言)');
+// ===== 23. v0.1.5：阶段 B 真实渲染/液态玻璃/功能点亮/单实例 =====
+
+// 23.1 阶段 B 页面几何（pt→px、校准与回退、分页帧、透明度）
+const geo = loadTS('../src/editor/pageGeometry.ts');
+assert.equal(Math.round(geo.ptToPx(72)), 96, '72pt 应等于 96px');
+const layoutInfo = geo.parsePageLayout(['#set page(paper: "a4", margin: (x: 2.5cm, y: 2cm))']);
+assert.equal(layoutInfo.paper, 'a4');
+assert.equal(layoutInfo.marginXCm, 2.5);
+assert.equal(layoutInfo.marginYCm, 2);
+const calibrated = geo.resolvePaperGeometry([{ widthPt: 595.28, heightPt: 841.89 }], layoutInfo, 2);
+assert.equal(calibrated.calibrated, true, '有真实页面几何时应标记已校准');
+assert.equal(calibrated.widthPx, 794);
+assert.equal(calibrated.heightPx, 1123);
+assert.equal(calibrated.marginYPx, Math.round(geo.cmToPx(2)));
+assert.equal(calibrated.pageCount, 2);
+const fallbackGeo = geo.resolvePaperGeometry([], layoutInfo, 1);
+assert.equal(fallbackGeo.calibrated, false, '无真实编译结果时回退 A4 并标记未校准');
+assert.equal(fallbackGeo.widthPx, 794);
+const frames = geo.buildPageFrames([{ index: 0, svg: '<svg/>', widthPt: 595.28, heightPt: 841.89 }], 50);
+assert.equal(frames.length, 1);
+assert.equal(frames[0].widthPx, 397, '50% 缩放宽度应为 397px');
+assert.equal(frames[0].svg, '<svg/>');
+assert.equal(geo.clampRenderOpacity(5), 10);
+assert.equal(geo.clampRenderOpacity(200), 90);
+assert.equal(geo.clampRenderOpacity(45), 45);
+assert.equal(geo.parsePageLayout(['#set page(paper: "a4", flipped: true, margin: (x: 2cm, y: 2cm))']).flipped, true);
+assert.equal(geo.parsePageLayout(['#set page(paper: "a4", columns: 2, margin: (x: 2cm, y: 2cm))']).columns, 2);
+
+// 23.2 新功能节点序列化 / 反解析往返
+const featPreamble = model.preambleFromSettings(defaultsMod.DEFAULT_SETTINGS, '功能点亮', installedFonts);
+const featDoc = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '第一章' }] },
+    { type: 'paragraph', content: [
+      { type: 'text', text: '行内公式：' },
+      { type: 'typstMath', attrs: { formula: 'x^2 + y^2 = r^2' } },
+      { type: 'text', text: '，脚注' },
+      { type: 'typstFootnote', attrs: { text: '脚注内容 *重点*' } },
+      { type: 'text', text: '，引用 ' },
+      { type: 'typstRef', attrs: { target: 'h-1', label: '第一章' } },
+    ] },
+    { type: 'tocBlock' },
+    { type: 'image', attrs: { relPath: 'assets/a.png', src: 'assets/a.png', width: '60%', caption: '图 1 架构 *说明*' } },
+    { type: 'pageBreak' },
+    { type: 'bibliographyBlock', attrs: { entries: ['作者甲. 文献一. 2024.', '作者乙. 文献二. 2025.'] } },
+  ],
+};
+const featSource = model.serializeModelToTypst(featPreamble, featDoc);
+assert.ok(featSource.includes('#footnote[脚注内容 \\*重点\\*]'), '脚注应序列化为 #footnote[...] 并转义危险字符');
+assert.ok(featSource.includes('$x^2 + y^2 = r^2$'), '行内公式应序列化为 $...$');
+assert.ok(featSource.includes('= 第一章 <h-1>'), '含交叉引用时标题应带稳定标签 <h-1>');
+assert.ok(featSource.includes('@h-1'), '交叉引用应序列化为 @h-1');
+assert.ok(featSource.includes('#outline()'), '目录应序列化为 #outline()');
+assert.ok(featSource.includes('#figure(image("assets/a.png", width: 60%), caption: [图 1 架构 \\*说明\\*])'), '图片宽度与题注应序列化为 #figure');
+assert.ok(featSource.includes('#pagebreak()'), '分页符应序列化为 #pagebreak()');
+assert.ok(featSource.includes('= 参考文献'), '参考文献块应输出标题');
+assert.equal(model.validateTypstBalance(featSource), null, '功能节点生成的源码括号必须闭合');
+
+const featParsed = model.parseTypstToModel(featSource);
+const featFlat = JSON.stringify(featParsed.doc);
+assert.ok(featFlat.includes('"typstMath"') && featFlat.includes('x^2 + y^2 = r^2'), '公式应可反解析');
+assert.ok(featFlat.includes('"typstFootnote"') && featFlat.includes('脚注内容 *重点*'), '脚注应可反解析并还原转义');
+assert.ok(featFlat.includes('"typstRef"') && featFlat.includes('"target":"h-1"'), '交叉引用应可反解析');
+assert.ok(featFlat.includes('"tocBlock"'), '目录应可反解析');
+assert.ok(featFlat.includes('"width":"60%"') && featFlat.includes('"caption":"图 1 架构 *说明*"'), '图片宽度与题注应可反解析');
+assert.ok(featFlat.includes('"pageBreak"'), '分页符应可反解析');
+assert.ok(featFlat.includes('"bibliographyBlock"') && featFlat.includes('作者乙. 文献二. 2025.'), '参考文献应可反解析');
+const featResaved = model.serializeModelToTypst(featParsed.preamble, featParsed.doc);
+assert.equal(model.validateTypstBalance(featResaved), null, '功能节点二次保存仍须闭合');
+const plainPreamble = ['#set page(paper: "a4", margin: (x: 2.5cm, y: 2.5cm))'];
+const plainDoc = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '纯标题' }] }] };
+assert.ok(model.serializeModelToTypst(plainPreamble, plainDoc).includes('= 纯标题\n'), '无交叉引用时标题不追加标签');
+
+// 23.3 设计预设与布局映射
+const designed = model.applyDesignToPreamble(featPreamble, 'emerald');
+assert.ok(designed.some((l) => l.includes('#show heading: set text(fill: rgb("#0f5f52"))')), '设计预设应写入标题颜色');
+assert.equal(model.designFromPreamble(designed), 'emerald');
+const redesigned = model.applyDesignToPreamble(designed, 'crimson');
+assert.equal(redesigned.filter((l) => l.startsWith('#show heading:')).length, 1, '重复应用设计预设不得叠加');
+const laidOut = model.applyLayoutToPreamble(redesigned, { paper: 'b5', flipped: true, columns: 2, marginX: 1.8, marginY: 2.2, firstLineIndentEm: 0, parSpacingEm: 0.8 });
+const joinedLayout = laidOut.join('\n');
+assert.ok(joinedLayout.includes('#set page(paper: "iso-b5", flipped: true, columns: 2, margin: (x: 1.8cm, y: 2.2cm))'), '布局页签应正确映射 #set page');
+assert.ok(joinedLayout.includes('#set par(justify: true, first-line-indent: (amount: 0em, all: true), spacing: 0.8em)'), '布局页签应正确映射 #set par');
+assert.equal(laidOut.filter((l) => l.startsWith('#set page(')).length, 1);
+assert.equal(laidOut.filter((l) => l.startsWith('#set par(')).length, 1);
+
+// 23.4 静态约束：阶段 B / 液态玻璃 / 单实例 / 功能点亮
+const tokensSrc = readFileSync(fileURLToPath(new URL('../src/styles/tokens.css', import.meta.url)), 'utf8');
+assert.ok(tokensSrc.includes("[data-theme='glass-light']") && tokensSrc.includes("[data-theme='glass-dark']"), '液态玻璃浅/深 token 必须存在');
+assert.ok(tokensSrc.includes('--glass-blur') && tokensSrc.includes('backdrop-filter: blur(var(--glass-blur))'), '液态玻璃需 backdrop-filter 模糊');
+assert.ok(tokensSrc.includes('--glass-surface') && tokensSrc.includes('--glass-shadow'), '液态玻璃需表面/阴影 token');
+const themesSrc = readFileSync(fileURLToPath(new URL('../src/theme/themes.ts', import.meta.url)), 'utf8');
+assert.ok(themesSrc.includes("'glass-light'") && themesSrc.includes("'glass-dark'") && themesSrc.includes('液态玻璃·浅色'), '主题选项需包含液态玻璃浅/深');
+const editorSrc3 = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+for (const token of ['compilePages', 'PageRenderLayer', 'stageb-banner', 'paperGeometry', 'applyDesignToPreamble', 'applyLayoutToPreamble', 'typstMath', 'typstFootnote', 'typstRef', 'tocBlock', 'pageBreak', 'bibliographyBlock', 'saveImageData', 'onPasteImage', 'CrossReferenceDialog', 'HelpDialog']) {
+  assert.ok(editorSrc3.includes(token), `EditorPage 缺少 v0.1.5 接入：${token}`);
+}
+assert.ok(editorSrc3.includes('.compilePages('), 'EditorPage 必须调用 compilePages');
+assert.ok(editorSrc3.includes('保留上次成功'), '真实渲染失败需保留上次结果');
+const ribbonSrc3 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+for (const token of ['底图叠影', '分页视图', '关闭底图', '文档主题', '页面设置', '页边距', '分栏', '参考文献', '交叉引用', 'OfficePLUS', 'AxMath', 'PDF 工具箱', '快速上手', '反馈问题']) {
+  assert.ok(ribbonSrc3.includes(token), `Ribbon 缺少 v0.1.5 内容：${token}`);
+}
+const kernelSrc = readFileSync(fileURLToPath(new URL('../src/editor/EditorKernel.ts', import.meta.url)), 'utf8');
+assert.ok(kernelSrc.includes('handlePaste') && kernelSrc.includes('onPasteImage'), '编辑器需支持粘贴图片');
+const engineRs = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/typst_engine.rs', import.meta.url)), 'utf8');
+for (const token of ['pub fn compile_pages', 'MAX_RENDER_PAGES', 'PageRender', 'typst_svg::svg(page)', 'compile_pages_returns_real_page_geometry']) {
+  assert.ok(engineRs.includes(token), `Rust 逐页渲染缺少：${token}`);
+}
+const libRs3 = readFileSync(fileURLToPath(new URL('../src-tauri/src/lib.rs', import.meta.url)), 'utf8');
+assert.ok(libRs3.includes('tauri_plugin_single_instance::init') && libRs3.includes('typdoc-open-file-request'), 'Rust 需接入单实例并转发打开事件');
+assert.ok(libRs3.includes('commands::typst_engine::compile_pages') && libRs3.includes('commands::files::save_image_data'), '新增命令需注册');
+const filesRsV15 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/files.rs', import.meta.url)), 'utf8');
+assert.ok(filesRsV15.includes('pub fn save_image_data'), '粘贴图片需持久化到 assets/');
+const cargoToml = readFileSync(fileURLToPath(new URL('../src-tauri/Cargo.toml', import.meta.url)), 'utf8');
+assert.ok(cargoToml.includes('tauri-plugin-single-instance'), 'Cargo.toml 需声明单实例插件');
+const appSrc3 = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
+assert.ok(appSrc3.includes("listen<string | null>('typdoc-open-file-request'") && appSrc3.includes('无法打开文件'), '前端需监听单实例转发事件并处理坏文件');
+const sideSrc3 = readFileSync(fileURLToPath(new URL('../src/components/EditorSidePanels.tsx', import.meta.url)), 'utf8');
+assert.ok(sideSrc3.includes('nav-page-thumb-svg') && sideSrc3.includes('pageSvgs'), '导航面板需显示真实渲染页面缩略图');
+assert.ok(sideSrc3.includes('编译结果'), '预览页签改名为编译结果并保留');
+for (const docPath of ['../docs/word-feature-coverage.md', '../docs/stage-b-prototype.md']) {
+  const docText = readFileSync(fileURLToPath(new URL(docPath, import.meta.url)), 'utf8');
+  assert.ok(docText.length > 1000, `${docPath} 内容不足`);
+}
+const featMapSrc = readFileSync(fileURLToPath(new URL('../docs/word-feature-coverage.md', import.meta.url)), 'utf8');
+for (const tab of ['插入（Insert）', '设计（Design）', '布局（Layout）', '引用（References）', '审阅（Review）', '视图（View）', '帮助（Help）']) {
+  assert.ok(featMapSrc.includes(tab), `覆盖表缺页签：${tab}`);
+}
+
+console.log('verify-core: 23/23 PASS (含 v0.1.5 阶段 B 几何/功能节点往返/设计布局/玻璃主题/单实例/文档断言)');

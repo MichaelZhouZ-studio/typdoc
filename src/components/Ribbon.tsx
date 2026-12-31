@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/core';
-import { buildSizeOptions } from '../editor/typstModel';
+import { buildSizeOptions, DESIGN_PRESETS } from '../editor/typstModel';
+import type { LayoutOptions } from '../editor/typstModel';
+import type { RenderStageMode } from '../editor/pageGeometry';
 import { buildFontChoices, resolveFontFamily } from '../services/fonts';
 import type { SelectionState } from '../editor/selection';
 import type { BackstageSection } from '../pages/BackstagePage';
@@ -51,6 +53,30 @@ interface RibbonProps {
   onBack: () => void;
   onOpenBackstage: (section: BackstageSection) => void;
   onNotify: (message: string) => void;
+  /** v0.1.5 阶段 B 真实渲染校准 */
+  renderMode: RenderStageMode;
+  onRenderModeChange: (mode: RenderStageMode) => void;
+  renderOpacity: number;
+  onRenderOpacityChange: (opacity: number) => void;
+  showGrid: boolean;
+  onToggleGrid: () => void;
+  /** 设计 / 布局预设 */
+  designId: string;
+  onApplyDesign: (id: string) => void;
+  onApplyLayout: (options: LayoutOptions) => void;
+  /** 低风险功能点亮 */
+  onInsertMath: () => void;
+  onInsertFootnote: () => void;
+  onInsertToc: () => void;
+  onInsertPageBreak: () => void;
+  onInsertCrossRef: () => void;
+  onInsertBibliography: () => void;
+  onImageWidth: (width: string | null) => void;
+  onImageCaption: () => void;
+  onOpenHelp: () => void;
+  onOpenShortcuts: () => void;
+  onOpenFeedback: () => void;
+  onOpenDocs: () => void;
 }
 
 const SIZE_OPTIONS = buildSizeOptions();
@@ -410,17 +436,41 @@ export function Ribbon(props: RibbonProps) {
           <>
             <WGroup name="表格">
               <div className="w-insert-row">
-                <WIconButton icon="table" label="插入表格" title="插入表格" disabled={readonly} onClick={props.onInsertTable} small />
+                <WIconButton icon="table" label="插入表格" disabled={readonly} onClick={props.onInsertTable} small />
               </div>
             </WGroup>
-            <WGroup name="插图">
+            <WGroup name="插图与对象">
               <div className="w-insert-row">
-                <WIconButton icon="image" label="插入图片" title="插入图片（复制到 assets/）" disabled={readonly} onClick={props.onInsertImage} small />
+                <WIconButton icon="image" label="插入图片" title="插入图片（复制到 assets/）；也可 Ctrl+V 粘贴图片" disabled={readonly} onClick={props.onInsertImage} small />
+                <WIconButton icon="edit" label="公式" title="插入行内公式（Typst $...$）" disabled={readonly} onClick={props.onInsertMath} small />
+                <WIconButton icon="comment" label="脚注" title="插入脚注（Typst #footnote）" disabled={readonly} onClick={props.onInsertFootnote} small />
+                <WIconButton icon="link" label="链接" disabled={readonly} onClick={props.onInsertLink} small />
+                <WIconButton icon="arrowRight" label="交叉引用" title="插入对标题的交叉引用（@h-N）" disabled={readonly} onClick={props.onInsertCrossRef} small />
               </div>
             </WGroup>
-            <WGroup name="链接">
+            <WGroup name="页面与引用">
               <div className="w-insert-row">
-                <WIconButton icon="link" label="插入链接" title="插入链接" disabled={readonly} onClick={props.onInsertLink} small />
+                <WIconButton icon="table" label="目录" title="插入自动目录（#outline）" disabled={readonly} onClick={props.onInsertToc} small />
+                <WIconButton icon="new" label="分页符" title="插入分页符（#pagebreak）" disabled={readonly} onClick={props.onInsertPageBreak} small />
+                <WIconButton icon="review" label="参考文献" title="插入参考文献（基础：手动条目）" disabled={readonly} onClick={props.onInsertBibliography} small />
+              </div>
+            </WGroup>
+            {editor?.isActive('image') && (
+              <WGroup name="图片布局">
+                <div className="w-insert-row">
+                  <WIconButton icon="zoomOut" label="25%" title="图片宽度 25%" disabled={readonly} onClick={() => props.onImageWidth('25%')} small />
+                  <WIconButton icon="zoomOut" label="50%" title="图片宽度 50%" disabled={readonly} onClick={() => props.onImageWidth('50%')} small />
+                  <WIconButton icon="zoomIn" label="75%" title="图片宽度 75%" disabled={readonly} onClick={() => props.onImageWidth('75%')} small />
+                  <WIconButton icon="zoomIn" label="100%" title="图片宽度 100%" disabled={readonly} onClick={() => props.onImageWidth(null)} small />
+                  <WIconButton icon="document" label="题注" title="为选中的图片设置题注（#figure）" disabled={readonly} onClick={props.onImageCaption} small />
+                </div>
+              </WGroup>
+            )}
+            <WGroup name="加载项（仅入口）">
+              <div className="w-insert-row">
+                <WIconButton icon="launcher" label="OfficePLUS" title="尚未实现：第三方加载项，仅保留入口" disabled onClick={() => {}} small />
+                <WIconButton icon="launcher" label="AxMath" title="尚未实现：第三方公式加载项，仅保留入口（请用内置公式）" disabled onClick={() => {}} small />
+                <WIconButton icon="launcher" label="PDF 工具箱" title="尚未实现：第三方 PDF 加载项，仅保留入口（可用导出 PDF）" disabled onClick={() => {}} small />
               </div>
             </WGroup>
             {editor?.isActive('table') && (
@@ -437,15 +487,93 @@ export function Ribbon(props: RibbonProps) {
           </>
         )}
 
-        {tab === 'view' && (
-          <WGroup name="显示">
-            <div className="w-insert-row">
-              <WIconButton icon="readingMode" label="导航面板" title="导航面板" active={props.showNav} onClick={props.onToggleNav} small />
-              <WIconButton icon="paragraphMarks" label="标尺" title="标尺" active={props.showRuler} onClick={props.onToggleRuler} small />
-              <WIconButton icon="eye" label="实时预览" title="实时预览" active={props.showPreview} onClick={props.onTogglePreview} small />
-              <WIconButton icon="launcher" label="全屏" title="全屏 / 专注模式" onClick={props.onToggleFullscreen} small />
-            </div>
-          </WGroup>
+        {tab === 'design' && (
+          <>
+            <WGroup name="文档主题（标题/链接强调色）">
+              <div className="w-insert-row">
+                {DESIGN_PRESETS.map((preset) => (
+                  <WIconButton
+                    key={preset.id}
+                    icon="highlight"
+                    label={preset.label}
+                    title={`文档主题：${preset.label}（写入 preamble #show heading/link 规则）`}
+                    active={props.designId === preset.id}
+                    colorDot={preset.headingColor}
+                    disabled={readonly}
+                    onClick={() => props.onApplyDesign(preset.id)}
+                    small
+                  />
+                ))}
+              </div>
+            </WGroup>
+            <WGroup name="外观皮肤">
+              <div className="w-placeholder-ribbon" style={{ maxWidth: 460 }}>
+                液态玻璃浅色 / 深色皮肤在「文件 → 选项 → 外观与界面」切换；随主题 token 立即生效、重启不闪。
+              </div>
+            </WGroup>
+          </>
+        )}
+
+        {tab === 'layout' && (
+          <>
+            <WGroup name="页面设置">
+              <div className="w-insert-row">
+                <WIconButton icon="document" label="A4" title="纸张 A4" disabled={readonly} onClick={() => props.onApplyLayout({ paper: 'a4' })} small />
+                <WIconButton icon="document" label="B5" title="纸张 B5" disabled={readonly} onClick={() => props.onApplyLayout({ paper: 'b5' })} small />
+                <WIconButton icon="document" label="Letter" title="纸张 Letter" disabled={readonly} onClick={() => props.onApplyLayout({ paper: 'letter' })} small />
+                <WIconButton icon="edit" label="纵向" title="纵向（flipped: false）" disabled={readonly} onClick={() => props.onApplyLayout({ flipped: false })} small />
+                <WIconButton icon="review" label="横向" title="横向（flipped: true）" disabled={readonly} onClick={() => props.onApplyLayout({ flipped: true })} small />
+              </div>
+            </WGroup>
+            <WGroup name="页边距">
+              <div className="w-insert-row">
+                <WIconButton icon="document" label="2cm" title="页边距 2cm" disabled={readonly} onClick={() => props.onApplyLayout({ marginX: 2, marginY: 2 })} small />
+                <WIconButton icon="document" label="2.54cm" title="页边距 2.54cm（Word 常用）" disabled={readonly} onClick={() => props.onApplyLayout({ marginX: 2.54, marginY: 2.54 })} small />
+                <WIconButton icon="document" label="3cm" title="页边距 3cm" disabled={readonly} onClick={() => props.onApplyLayout({ marginX: 3, marginY: 3 })} small />
+              </div>
+            </WGroup>
+            <WGroup name="分栏">
+              <div className="w-insert-row">
+                <WIconButton icon="table" label="1栏" title="单栏" disabled={readonly} onClick={() => props.onApplyLayout({ columns: 1 })} small />
+                <WIconButton icon="table" label="2栏" title="两栏（#set page(columns: 2)）" disabled={readonly} onClick={() => props.onApplyLayout({ columns: 2 })} small />
+                <WIconButton icon="table" label="3栏" title="三栏（#set page(columns: 3)）" disabled={readonly} onClick={() => props.onApplyLayout({ columns: 3 })} small />
+              </div>
+            </WGroup>
+            <WGroup name="段落">
+              <div className="w-insert-row">
+                <WIconButton icon="edit" label="缩进0" title="首行缩进 0em" disabled={readonly} onClick={() => props.onApplyLayout({ firstLineIndentEm: 0 })} small />
+                <WIconButton icon="edit" label="缩进2em" title="首行缩进 2em（默认）" disabled={readonly} onClick={() => props.onApplyLayout({ firstLineIndentEm: 2 })} small />
+                <WIconButton icon="lineSpacing" label="段距0.8" title="段落间距 0.8em" disabled={readonly} onClick={() => props.onApplyLayout({ parSpacingEm: 0.8 })} small />
+                <WIconButton icon="lineSpacing" label="段距1.2" title="段落间距 1.2em" disabled={readonly} onClick={() => props.onApplyLayout({ parSpacingEm: 1.2 })} small />
+              </div>
+            </WGroup>
+          </>
+        )}
+
+        {tab === 'references' && (
+          <>
+            <WGroup name="目录">
+              <div className="w-insert-row">
+                <WIconButton icon="table" label="目录" title="插入自动目录（#outline）" disabled={readonly} onClick={props.onInsertToc} small />
+              </div>
+            </WGroup>
+            <WGroup name="脚注">
+              <div className="w-insert-row">
+                <WIconButton icon="comment" label="插入脚注" title="插入脚注（#footnote）" disabled={readonly} onClick={props.onInsertFootnote} small />
+              </div>
+            </WGroup>
+            <WGroup name="题注与交叉引用">
+              <div className="w-insert-row">
+                <WIconButton icon="document" label="题注" title="为选中的图片添加题注" disabled={readonly || !editor?.isActive('image')} onClick={props.onImageCaption} small />
+                <WIconButton icon="arrowRight" label="交叉引用" title="插入对标题的交叉引用（@h-N）" disabled={readonly} onClick={props.onInsertCrossRef} small />
+              </div>
+            </WGroup>
+            <WGroup name="参考文献">
+              <div className="w-insert-row">
+                <WIconButton icon="review" label="参考文献" title="插入参考文献（基础：手动条目；复杂文献库后续版本）" disabled={readonly} onClick={props.onInsertBibliography} small />
+              </div>
+            </WGroup>
+          </>
         )}
 
         {tab === 'review' && (
@@ -471,10 +599,63 @@ export function Ribbon(props: RibbonProps) {
           </>
         )}
 
-        {(['draw', 'design', 'layout', 'references', 'mailings', 'help'] as RibbonTab[]).includes(tab) && (
+        {tab === 'view' && (
+          <>
+            <WGroup name="显示">
+              <div className="w-insert-row">
+                <WIconButton icon="readingMode" label="导航面板" title="导航面板（标题/页面缩略图/结果）" active={props.showNav} onClick={props.onToggleNav} small />
+                <WIconButton icon="paragraphMarks" label="标尺" title="标尺" active={props.showRuler} onClick={props.onToggleRuler} small />
+                <WIconButton icon="table" label="网格" title="画布网格线" active={props.showGrid} onClick={props.onToggleGrid} small />
+                <WIconButton icon="eye" label="编译结果" title="右侧编译结果面板（保留，阶段 B 不删除）" active={props.showPreview} onClick={props.onTogglePreview} small />
+                <WIconButton icon="launcher" label="全屏" title="全屏 / 专注模式" onClick={props.onToggleFullscreen} small />
+              </div>
+            </WGroup>
+            <WGroup name="真实渲染（阶段 B 原型）">
+              <div className="w-insert-row">
+                <WIconButton icon="edit" label="底图叠影" title="真实 Typst 渲染页垫在编辑层下方（可调透明度）" active={props.renderMode === 'underlay'} onClick={() => props.onRenderModeChange('underlay')} small />
+                <WIconButton icon="eye" label="分页视图" title="只显示真实 Typst 渲染页面（隐藏编辑层，只读）" active={props.renderMode === 'pages'} onClick={() => props.onRenderModeChange('pages')} small />
+                <WIconButton icon="close" label="关闭底图" title="关闭真实渲染层（回到 CSS 模拟画布）" active={props.renderMode === 'off'} onClick={() => props.onRenderModeChange('off')} small />
+                <label className="w-opacity-slider" title="真实渲染底图透明度">
+                  <span>底图</span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    step={5}
+                    value={props.renderOpacity}
+                    aria-label="真实渲染底图透明度"
+                    disabled={props.renderMode !== 'underlay'}
+                    onChange={(e) => props.onRenderOpacityChange(Number(e.target.value))}
+                  />
+                  <span>{props.renderOpacity}%</span>
+                </label>
+              </div>
+            </WGroup>
+            <WGroup name="缩放">
+              <div className="w-insert-row">
+                <WIconButton icon="zoomOut" label="缩小" title="缩小 10%" onClick={() => props.onZoomChange(Math.max(50, props.zoom - 10))} small />
+                <WIconButton icon="document" label="100%" title="缩放到 100%" active={props.zoom === 100} onClick={() => props.onZoomChange(100)} small />
+                <WIconButton icon="zoomIn" label="放大" title="放大 10%" onClick={() => props.onZoomChange(Math.min(200, props.zoom + 10))} small />
+              </div>
+            </WGroup>
+          </>
+        )}
+
+        {tab === 'help' && (
+          <WGroup name="帮助">
+            <div className="w-insert-row">
+              <WIconButton icon="help" label="快速上手" title="打开 TypDoc 帮助与快捷键" onClick={props.onOpenHelp} small />
+              <WIconButton icon="select" label="快捷键" title="快捷键速查" onClick={props.onOpenShortcuts} small />
+              <WIconButton icon="openExternal" label="项目文档" title="在浏览器中打开项目 README" onClick={props.onOpenDocs} small />
+              <WIconButton icon="comment" label="反馈问题" title="在 GitHub 提交反馈" onClick={props.onOpenFeedback} small />
+            </div>
+          </WGroup>
+        )}
+
+        {(['draw', 'mailings'] as RibbonTab[]).includes(tab) && (
           <WGroup name={TABS.find((t) => t.key === tab)?.label ?? ''}>
             <div className="w-placeholder-ribbon">
-              本选项卡尚未实现（仅保留入口占位）；当前可用：开始 / 插入 / 视图 / 审阅
+              本选项卡尚未实现（仅保留入口占位）；当前可用：开始 / 插入 / 设计 / 布局 / 引用 / 审阅 / 视图 / 帮助
               <div className="w-placeholder-actions">
                 <button type="button" onClick={() => onTabChange('home')}>返回「开始」选项卡</button>
                 <button type="button" disabled title="尚未实现：该选项卡功能">更多功能（尚未实现）</button>

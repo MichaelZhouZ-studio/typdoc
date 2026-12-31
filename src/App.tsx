@@ -170,6 +170,30 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 单实例（v0.1.5）：应用已运行时再次双击 .typz/.typ，Rust 侧把路径转发到这里直接打开
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen<string | null>('typdoc-open-file-request', (event) => {
+      const path = event.payload;
+      if (!path) return;
+      void (async () => {
+        try {
+          const doc = await bridge.openDocument(path);
+          enterDocRef.current(doc);
+        } catch (error) {
+          // 坏文件：回首页并提示，不弹草稿恢复框抢流程
+          setActiveDoc(null);
+          setView('start');
+          notify(`无法打开文件：${String(error)}`);
+        }
+      })();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const finishClose = useCallback(async () => {
     guardRef.current = null;
     try {

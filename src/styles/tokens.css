@@ -106,3 +106,149 @@
   --mark-bg: #ffe98a;
   --shadow: 0 1px 2px rgba(20, 60, 100, 0.1);
 }
+
+/* 液态玻璃（v0.1.5）：半透明表面 + backdrop-filter 模糊 + 高光描边 + 柔和阴影；浅/深两套。
+   仅借鉴视觉语言，全部 token/CSS 为本项目自写（见 docs/ui-borrowing.md 第 3 节）。 */
+:root[data-theme='glass-light'] {
+  color-scheme: light;
+  --word-blue: #2f6fed;
+  --word-blue-hover: #235bd0;
+  --canvas-gray: #eef3fb;
+  --page-white: #ffffff;
+  --text-primary: #172033;
+  --text-secondary: #5b677c;
+  --radius-control: 8px;
+
+  --bg: #eaf1fb;
+  --fg: #172033;
+  --muted: #5b677c;
+  --accent: #2f6fed;
+  --accent-hover: #235bd0;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(47, 111, 237, 0.16);
+  --card: rgba(255, 255, 255, 0.62);
+  --border: rgba(255, 255, 255, 0.62);
+  --border-strong: rgba(120, 145, 190, 0.38);
+  --hover: rgba(255, 255, 255, 0.58);
+  --sidebar-bg: rgba(255, 255, 255, 0.42);
+  --sidebar-fg: #172033;
+  --input-bg: rgba(255, 255, 255, 0.68);
+  --input-border: rgba(120, 145, 190, 0.42);
+  --code-bg: rgba(255, 255, 255, 0.55);
+  --ribbon-bg: rgba(255, 255, 255, 0.46);
+  --titlebar-bg: rgba(255, 255, 255, 0.42);
+  --titlebar-fg: #172033;
+  --canvas-bg: rgba(238, 243, 251, 0.55);
+  --paper-bg: rgba(255, 255, 255, 0.94);
+  --mark-bg: rgba(255, 224, 102, 0.72);
+  --shadow: 0 8px 32px rgba(31, 58, 110, 0.12);
+
+  --glass-surface: rgba(255, 255, 255, 0.55);
+  --glass-surface-strong: rgba(255, 255, 255, 0.74);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-shadow: 0 8px 32px rgba(31, 58, 110, 0.12);
+  --glass-blur: 22px;
+  --glass-saturate: 1.5;
+  --glass-tint-a: #a5c8ff;
+  --glass-tint-b: #d9c7ff;
+  --glass-tint-c: #b8f0e6;
+}
+
+:root[data-theme='glass-dark'] {
+  color-scheme: dark;
+  --word-blue: #7db4ff;
+  --word-blue-hover: #9cc6ff;
+  --canvas-gray: #0f1726;
+  --page-white: #1c2028;
+  --text-primary: #eef2fb;
+  --text-secondary: #a9b6cc;
+  --radius-control: 8px;
+
+  --bg: #0b1220;
+  --fg: #eef2fb;
+  --muted: #a9b6cc;
+  --accent: #7db4ff;
+  --accent-hover: #9cc6ff;
+  --accent-fg: #0b1220;
+  --accent-soft: rgba(125, 180, 255, 0.18);
+  --card: rgba(30, 41, 59, 0.62);
+  --border: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --hover: rgba(255, 255, 255, 0.1);
+  --sidebar-bg: rgba(20, 28, 44, 0.55);
+  --sidebar-fg: #eef2fb;
+  --input-bg: rgba(15, 23, 42, 0.6);
+  --input-border: rgba(255, 255, 255, 0.18);
+  --code-bg: rgba(15, 23, 42, 0.6);
+  --ribbon-bg: rgba(30, 41, 59, 0.55);
+  --titlebar-bg: rgba(15, 23, 42, 0.55);
+  --titlebar-fg: #eef2fb;
+  --canvas-bg: rgba(11, 18, 32, 0.55);
+  --paper-bg: #1c2028;
+  --mark-bg: rgba(250, 204, 21, 0.32);
+  --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+
+  --glass-surface: rgba(30, 41, 59, 0.55);
+  --glass-surface-strong: rgba(30, 41, 59, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --glass-blur: 26px;
+  --glass-saturate: 1.35;
+  --glass-tint-a: #1e3a8a;
+  --glass-tint-b: #3b2a7a;
+  --glass-tint-c: #0e5a63;
+}
+
+:root[data-theme='glass-light'] body {
+  background:
+    radial-gradient(circle at 10% 14%, var(--glass-tint-a), transparent 44%),
+    radial-gradient(circle at 88% 8%, var(--glass-tint-b), transparent 48%),
+    radial-gradient(circle at 70% 92%, var(--glass-tint-c), transparent 52%),
+    var(--bg);
+  background-attachment: fixed;
+}
+:root[data-theme='glass-dark'] body {
+  background:
+    radial-gradient(circle at 10% 14%, var(--glass-tint-a), transparent 46%),
+    radial-gradient(circle at 88% 8%, var(--glass-tint-b), transparent 50%),
+    radial-gradient(circle at 70% 92%, var(--glass-tint-c), transparent 54%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+:root[data-theme^='glass'] .w-tab-row,
+:root[data-theme^='glass'] .w-ribbon,
+:root[data-theme^='glass'] .word-start-nav,
+:root[data-theme^='glass'] .nav-panel,
+:root[data-theme^='glass'] .side-panel,
+:root[data-theme^='glass'] .editor-statusbar,
+:root[data-theme^='glass'] .track-changes-bar,
+:root[data-theme^='glass'] .ruler,
+:root[data-theme^='glass'] .word-backstage-nav {
+  background: var(--glass-surface);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+:root[data-theme^='glass'] .modal,
+:root[data-theme^='glass'] .find-panel,
+:root[data-theme^='glass'] .options-shell,
+:root[data-theme^='glass'] .about-shell {
+  background: var(--glass-surface-strong);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+:root[data-theme^='glass'] .editor-shell { background: transparent; }
+:root[data-theme^='glass'] .canvas-scroll { background: transparent; }
+:root[data-theme^='glass'] .word-start-page { background: transparent; }
+:root[data-theme^='glass'] .w-style-card,
+:root[data-theme^='glass'] .comment-card,
+:root[data-theme^='glass'] .revision-card,
+:root[data-theme^='glass'] .w-start-card {
+  border-radius: var(--radius-control);
+  background: var(--card);
+  border-color: var(--glass-border);
+}

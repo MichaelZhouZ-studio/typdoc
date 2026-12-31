@@ -31,6 +31,15 @@ function escapeTypstString(text: string): string {
     .replace(/\t/g, '\\t');
 }
 
+/** 应用设置里的纸张名（a4/b5/letter）→ Typst 合法 paper 名（a4/iso-b5/us-letter）。 */
+export function toTypstPaper(paper: string): string {
+  const key = String(paper ?? '').trim().toLowerCase();
+  if (key === 'b5') return 'iso-b5';
+  if (key === 'letter') return 'us-letter';
+  if (key === 'a4') return 'a4';
+  return paper;
+}
+
 /** 与 Rust default_typst_source 保持一致，文档级设置不进入正文画布。 */
 export function preambleFromSettings(
   settings: Settings,
@@ -61,7 +70,7 @@ export function preambleFromSettings(
   return [
     '#import "@preview/pointless-size:0.1.3": zh, zihao',
     `#set document(title: "${escapeTypstString(title)}")`,
-    `#set page(paper: "${settings.paper}", margin: (x: ${settings.marginX}cm, y: ${settings.marginY}cm))`,
+    `#set page(paper: "${toTypstPaper(settings.paper)}", margin: (x: ${settings.marginX}cm, y: ${settings.marginY}cm))`,
     ...textLines,
     '#set par(justify: true, first-line-indent: (amount: 2em, all: true))',
   ];
@@ -248,9 +257,24 @@ export function serializeInline(node: DocNode): string {
     return out;
   }
   if (node.type === 'hardBreak') return ' \\ \n';
+  if (node.type === 'typstMath') {
+    const formula = String(node.attrs?.formula ?? '').replace(/\$/g, '').replace(/\r?\n/g, ' ').trim();
+    return formula ? `$${formula}$` : '';
+  }
+  if (node.type === 'typstFootnote') {
+    const text = String(node.attrs?.text ?? '').replace(/\r?\n/g, ' ').trim();
+    return text ? `#footnote[${escapeTypstText(text)}]` : '';
+  }
+  if (node.type === 'typstRef') {
+    const target = String(node.attrs?.target ?? '').trim();
+    return /^[A-Za-z0-9_-]+$/.test(target) ? `@${target}` : '';
+  }
   if (node.type === 'image') {
     const rel = String(node.attrs?.relPath ?? node.attrs?.src ?? '');
-    return rel ? `#image("${escapeTypstString(rel)}")` : '';
+    if (!rel) return '';
+    const rawWidth = typeof node.attrs?.width === 'string' ? node.attrs.width.trim() : '';
+    const width = /^\d+(?:\.\d+)?%$/.test(rawWidth) ? `, width: ${rawWidth}` : '';
+    return `#image("${escapeTypstString(rel)}"${width})`;
   }
   if (node.type === 'textStyle' || node.type === 'verbatimInline') {
     return node.text ?? '';
@@ -258,19 +282,17 @@ export function serializeInline(node: DocNode): string {
   return (node.content ?? []).map(serializeInline).join('');
 }
 
-function serializeBlock(node: DocNode): string {
+function serializeBlock(node: DocNode, headingLabel?: string): string {
   switch (node.type) {
     case 'paragraph':
       return serializeInline({ type: 'paragraph', content: node.content });
     case 'heading': {
       const level = Number(node.attrs?.level ?? 1);
-      return `${'='.repeat(Math.max(1, Math.min(3, level)))} ${serializeInline({
-        type: 'heading',
-        content: node.content,
-      })}`;
+      const text = serializeInline({ type: 'heading', content: node.content });
+      return `${'='.repeat(Math.max(1, Math.min(3, level)))} ${text}${headingLabel ? ` <${headingLabel}>` : ''}`;
     }
     case 'blockquote':
-      return `#quote[${(node.content ?? []).map(serializeBlock).join('\n\n')}]`;
+      return `#quote[${(node.content ?? []).map((n) => serializeBlock(n)).join('\n\n')}]`;
     case 'bulletList':
       return (node.content ?? [])
         .map((li) =>
@@ -289,7 +311,25 @@ function serializeBlock(node: DocNode): string {
         .join('\n');
     case 'codeBlock':
       return '```\n' + (node.content ?? []).map((c) => c.text ?? '').join('') + '\n```';
-    case 'image':
+    case 'image': {
+      const imageExpr = serializeInline(node);
+      if (!imageExpr) return '';
+      const caption = typeof node.attrs?.caption === 'string' ? node.attrs.caption.replace(/\r?\n/g, ' ').trim() : '';
+      // Typst 代码模式里嵌套调用不能带 `#`：figure(image(...), caption: [...]) 而不是 figure(#image(...))
+      return caption ? `#figure(${imageExpr.replace(/^#/, '')}, caption: [${escapeTypstText(caption)}])` : imageExpr;
+    }
+    case 'tocBlock':
+      return '#outline()';
+    case 'pageBreak':
+      return '#pagebreak()';
+    case 'bibliographyBlock': {
+      const entries = Array.isArray(node.attrs?.entries) ? (node.attrs.entries as unknown[]) : [];
+      const lines = entries.map((e, i) => `${i + 1}. ${escapeTypstText(String(e ?? ''))}`);
+      return ['= 参考文献', ...lines].join('\n\n');
+    }
+    case 'typstMath':
+    case 'typstFootnote':
+    case 'typstRef':
       return serializeInline(node);
     case 'table': {
       const rows = node.content ?? [];
@@ -326,10 +366,48 @@ function serializeBlock(node: DocNode): string {
 /** 文档模型（preamble + TipTap JSON 正文）→ 干净可编译的 .typ 源码。序列化绝不抛错：单个畸形节点降级为文本/verbatim。 */
 export function serializeModelToTypst(preamble: string[], doc: DocNode): string {
   const blocks = doc.content ?? [];
+  // 仅当正文含有交叉引用节点时给标题追加稳定标签 <h-N>（Typst `@h-N` 需要先有 label）；
+  // 普通文档不追加标签，输出与 v0.1.4 保持一致。
+  let hasRef = false;
+  const detectRef = (n: DocNode) => {
+    try {
+      if (n.type === 'typstRef') hasRef = true;
+      if (!hasRef) for (const c of n.content ?? []) detectRef(c);
+    } catch {
+      // 畸形节点（getter 抛错等）跳过检测，由后续逐块 try/catch 兜底
+    }
+  };
+  detectRef(doc);
+  let hasMath = false;
+  const detectMath = (n: DocNode) => {
+    try {
+      if (n.type === 'typstMath') hasMath = true;
+      if (!hasMath) for (const c of n.content ?? []) detectMath(c);
+    } catch {
+      // 畸形节点跳过检测
+    }
+  };
+  detectMath(doc);
+  const headingLabels = new Map<DocNode, string>();
+  if (hasRef) {
+    let seq = 0;
+    const assign = (n: DocNode) => {
+      try {
+        if (n.type === 'heading') {
+          seq += 1;
+          headingLabels.set(n, `h-${seq}`);
+        }
+        for (const c of n.content ?? []) assign(c);
+      } catch {
+        // 同上
+      }
+    };
+    assign(doc);
+  }
   const body = blocks
     .map((block) => {
       try {
-        return serializeBlock(block);
+        return serializeBlock(block, headingLabels.get(block));
       } catch {
         // 未知/畸形节点降级：优先保留可读文本，绝不因单节点异常中断保存
         try {
@@ -346,6 +424,30 @@ export function serializeModelToTypst(preamble: string[], doc: DocNode): string 
     pre = Array.isArray(preamble) ? preamble : [];
   } catch {
     pre = [];
+  }
+  if (hasRef) {
+    // 交叉引用 @h-N 指向带标签的标题：Typst 要求标题启用编号，否则报 cannot reference heading without numbering
+    if (!pre.some((l) => l.trim().startsWith('#set heading(') && l.includes('numbering:'))) {
+      pre = [...pre, '#set heading(numbering: "1.")'];
+    }
+  }
+  if (hasMath) {
+    // 正文含公式时把数学字体追加进正文 font 链：Typst 的数学字体取自 text.font 中第一个含数学字形的族；
+    // 文档默认中文字体（DengXian/SimSun）不含数学字形，会报 current font does not support math。
+    // New Computer Modern Math 是 Typst 内嵌数学字体（embed-fonts），跨机器可用。
+    pre = pre.map((line) => {
+      const tuple = /^(\s*font:\s*\()(.*)(\),?)\s*$/.exec(line);
+      if (tuple) {
+        if (tuple[2].includes('New Computer Modern Math')) return line;
+        return `${tuple[1]}${tuple[2]}, "New Computer Modern Math"${tuple[3]}`;
+      }
+      const single = /^(\s*font:\s*)"([^"]+)"(,?)\s*$/.exec(line);
+      if (single) return `${single[1]}("${single[2]}", "New Computer Modern Math")${single[3]}`;
+      return line;
+    });
+    if (!pre.some((l) => l.includes('New Computer Modern Math'))) {
+      pre = [...pre, '#set text(font: ("New Computer Modern Math",))'];
+    }
   }
   return [...pre, '', body.join('\n\n'), ''].join('\n');
 }
@@ -417,6 +519,11 @@ function findUnescaped(src: string, from: number, needle: string): number {
   return -1;
 }
 
+/** 还原 escapeTypstText 产生的反斜杠转义（用于脚注/题注等行内方括号内容）。 */
+function unescapeTypstText(text: string): string {
+  return text.replace(/\\(.)/g, '$1');
+}
+
 function unescapeTypstString(text: string): string {
   return text.replace(/\\(.)/g, (_m, c: string) => {
     if (c === 'n') return '\n';
@@ -486,6 +593,35 @@ function parseInline(raw: string, inherited: InlineMark[] = []): DocNode[] {
       }
     }
 
+    if (rest.startsWith('#footnote[')) {
+      const bracket = findBalanced(raw, i + 9, '[', ']');
+      if (bracket) {
+        flush();
+        nodes.push({ type: 'typstFootnote', attrs: { text: unescapeTypstText(bracket.inner) } });
+        i = bracket.end;
+        continue;
+      }
+    }
+
+    if (ch === '$') {
+      const close = findUnescaped(raw, i + 1, '$');
+      if (close > i + 1) {
+        flush();
+        nodes.push({ type: 'typstMath', attrs: { formula: raw.slice(i + 1, close) } });
+        i = close + 1;
+        continue;
+      }
+    }
+    if (ch === '@') {
+      const ref = /^@([A-Za-z0-9_-]+)/.exec(rest);
+      if (ref) {
+        flush();
+        nodes.push({ type: 'typstRef', attrs: { target: ref[1], label: ref[1] } });
+        i += ref[0].length;
+        continue;
+      }
+    }
+
     const fnMark = /^#(strong|emph|strike|underline|highlight)\[/.exec(rest);
     if (fnMark) {
       const bracket = findBalanced(raw, i + fnMark[0].length - 1, '[', ']');
@@ -524,11 +660,16 @@ function parseInline(raw: string, inherited: InlineMark[] = []): DocNode[] {
 /** 文档级指令块起始行：仅这些可进入隐藏 preamble，正文里的同名指令会保留为源码块。 */
 const PREAMBLE_START = /^\s*#(?:import|set|let|show)\b/;
 /** 可以出现在正文行首的内联样式调用（段落以粗体/下划线/字号等开头时不能误判为源码块）。 */
-const INLINE_MARK_START = /^\s*#(?:text\(|underline\[|strike\[|highlight\[|link\()/;
-const IMAGE_LINE = /^\s*#image\(\s*"([^"]+)"\s*(?:,[^\n]*)?\)\s*$/;
+const INLINE_MARK_START = /^\s*#(?:text\(|underline\[|strike\[|highlight\[|link\(|footnote\[)/;
+const INLINE_MATH_START = /^\s*\$[^$\n]+\$/;
+const INLINE_REF_START = /^\s*@[A-Za-z0-9_-]+/;
+const IMAGE_LINE = /^\s*#?image\(\s*"((?:\\.|[^"])+)"\s*(?:,\s*width:\s*([^)]+?))?\s*\)\s*$/;
+const FIGURE_LINE = /^\s*#figure\(\s*(#?image\([^)\n]*\))\s*,\s*caption:\s*\[((?:\\.|[^\]])*)\]\s*\)\s*$/;
 
 function isBodyBlockStart(line: string): boolean {
-  if (/^(={1,3}\s|-\s|\+\s|\$|```)/.test(line)) return true;
+  if (/^(={1,3}\s|-\s|\+\s|```)/.test(line)) return true;
+  if (/^\s*\$/.test(line)) return !INLINE_MATH_START.test(line);
+  if (INLINE_REF_START.test(line)) return false;
   if (/^\s*#/.test(line)) return !INLINE_MARK_START.test(line);
   return false;
 }
@@ -646,7 +787,20 @@ export function parseTypstImage(line: string): DocNode | null {
   if (!m) return null;
   const relPath = m[1].replace(/\\\\/g, '\\').replace(/\\"/g, '"');
   if (!relPath || relPath.startsWith('/') || relPath.split(/[\\/]/).includes('..')) return null;
-  return { type: 'image', attrs: { relPath, src: relPath } };
+  const attrs: Record<string, unknown> = { relPath, src: relPath };
+  const width = (m[2] ?? '').trim();
+  if (/^\d+(?:\.\d+)?%$/.test(width)) attrs.width = width;
+  return { type: 'image', attrs };
+}
+
+/** 反解析 TypDoc 生成的 `#figure(#image(...), caption: [...])` 为带题注的 image 节点。 */
+function parseTypstFigure(line: string): DocNode | null {
+  const m = FIGURE_LINE.exec(line);
+  if (!m) return null;
+  const img = parseTypstImage(m[1]);
+  if (!img) return null;
+  const caption = unescapeTypstText(m[2]).replace(/\r?\n/g, ' ').trim();
+  return { type: 'image', attrs: { ...img.attrs, ...(caption ? { caption } : {}) } };
 }
 
 /** 递归遍历并替换图片节点的 src 为真实 data URL，不影响 relPath 与正文序列化。 */
@@ -824,7 +978,7 @@ export function parseTypstToModel(source: string): {
       i += 1;
       continue;
     }
-    const heading = /^(={1,3})\s+(.*)$/.exec(line);
+    const heading = /^(={1,3})\s+(.*?)(?:\s+<([A-Za-z0-9_:-]+)>)?\s*$/.exec(line);
     if (heading) {
       content.push({
         type: 'heading',
@@ -832,6 +986,22 @@ export function parseTypstToModel(source: string): {
         content: parseInline(heading[2]),
       });
       i += 1;
+      // 参考文献块（基础）：一级标题「参考文献」后紧跟的「N. 条目」段落合并回 bibliographyBlock
+      if (heading[1].length === 1 && heading[2].trim() === '参考文献') {
+        const entries: string[] = [];
+        let j = i;
+        while (j < bodyLines.length) {
+          if (bodyLines[j].trim() === '') { j += 1; continue; }
+          const entry = /^\d+\.\s+(.*)$/.exec(bodyLines[j]);
+          if (!entry) break;
+          entries.push(unescapeTypstText(entry[1]));
+          j += 1;
+        }
+        if (entries.length > 0) {
+          content.push({ type: 'bibliographyBlock', attrs: { entries } });
+          i = j;
+        }
+      }
       continue;
     }
     const bullet = /^-\s+(.*)$/.exec(line);
@@ -857,17 +1027,40 @@ export function parseTypstToModel(source: string): {
       i = table.next;
       continue;
     }
+    const figure = parseTypstFigure(line);
+    if (figure) {
+      content.push(figure);
+      i += 1;
+      continue;
+    }
     const image = parseTypstImage(line);
     if (image) {
       content.push(image);
       i += 1;
       continue;
     }
+    if (line.trim() === '#outline()') {
+      content.push({ type: 'tocBlock' });
+      i += 1;
+      continue;
+    }
+    if (line.trim() === '#pagebreak()') {
+      content.push({ type: 'pageBreak' });
+      i += 1;
+      continue;
+    }
+    const soloMath = /^\$([^$\n]+)\$$/.exec(line.trim());
+    if (soloMath) {
+      content.push({ type: 'paragraph', content: [{ type: 'typstMath', attrs: { formula: soloMath[1] } }] });
+      i += 1;
+      continue;
+    }
     // 无法建模的独立 Typst 指令 / 公式等：原样保留，不覆盖
-    if (/^\s*(#|\$|@)/.test(line) && !INLINE_MARK_START.test(line)) {
+    const isInlineish = (l: string) => INLINE_MARK_START.test(l) || INLINE_MATH_START.test(l) || INLINE_REF_START.test(l);
+    if (/^\s*(#|\$|@)/.test(line) && !isInlineish(line)) {
       const buf = [line];
       i += 1;
-      while (i < bodyLines.length && bodyLines[i].trim() !== '' && /^\s*(#|\$|@)/.test(bodyLines[i]) && !INLINE_MARK_START.test(bodyLines[i])) {
+      while (i < bodyLines.length && bodyLines[i].trim() !== '' && /^\s*(#|\$|@)/.test(bodyLines[i]) && !isInlineish(bodyLines[i])) {
         buf.push(bodyLines[i]);
         i += 1;
       }
@@ -932,6 +1125,100 @@ export function restoreModelFromSidecar(
     return { preamble: parsed.preamble, doc: cloned, unmodeledCount: 0, fromState: true };
   }
   return { ...parsed, fromState: false };
+}
+
+/** 文档布局选项（v0.1.5 布局页签）：映射到 `#set page(...)` 与 `#set par(...)`。 */
+export interface LayoutOptions {
+  paper?: string;
+  marginX?: number;
+  marginY?: number;
+  columns?: number;
+  flipped?: boolean;
+  firstLineIndentEm?: number;
+  parSpacingEm?: number;
+}
+
+/** 将布局选项合并进 preamble：替换/插入 `#set page(...)` 与 `#set par(...)`，其余保留。 */
+export function applyLayoutToPreamble(preamble: string[], options: LayoutOptions): string[] {
+  const joined = preamble.join('\n');
+  const pageLine = /#set page\(([^\n]*)\)/.exec(joined)?.[1] ?? '';
+  const paper = options.paper ?? (/paper:\s*"([^"]+)"/.exec(pageLine)?.[1] ?? 'a4');
+  const pair = /margin:\s*\(\s*x:\s*([\d.]+)cm\s*,\s*y:\s*([\d.]+)cm\s*\)/.exec(pageLine);
+  const marginX = options.marginX ?? (pair ? Number(pair[1]) : 2.5);
+  const marginY = options.marginY ?? (pair ? Number(pair[2]) : 2.5);
+  const columns = Math.max(1, Math.min(4, options.columns ?? Number(/columns:\s*(\d+)/.exec(pageLine)?.[1] ?? 1)));
+  const flipped = options.flipped ?? /flipped:\s*true/.test(pageLine);
+  const newPage =
+    `#set page(paper: "${escapeTypstString(toTypstPaper(paper))}"` +
+    (flipped ? ', flipped: true' : '') +
+    (columns > 1 ? `, columns: ${columns}` : '') +
+    `, margin: (x: ${marginX}cm, y: ${marginY}cm))`;
+
+  const parLine = /#set par\(([^\n]*)\)/.exec(joined)?.[1] ?? '';
+  const indentMatch = /first-line-indent:\s*\(\s*amount:\s*([\d.]+)em/.exec(parLine);
+  const spacingMatch = /spacing:\s*([\d.]+)em/.exec(parLine);
+  const indent = options.firstLineIndentEm ?? (indentMatch ? Number(indentMatch[1]) : 2);
+  const spacing = options.parSpacingEm ?? (spacingMatch ? Number(spacingMatch[1]) : null);
+  const newPar =
+    '#set par(justify: true, first-line-indent: (amount: ' +
+    `${indent}em, all: true)` +
+    (spacing != null ? `, spacing: ${spacing}em` : '') +
+    ')';
+
+  const out: string[] = [];
+  let replacedPage = false;
+  let replacedPar = false;
+  for (const line of preamble) {
+    if (/^\s*#set page\(/.test(line)) {
+      if (!replacedPage) { out.push(newPage); replacedPage = true; }
+      continue;
+    }
+    if (/^\s*#set par\(/.test(line)) {
+      if (!replacedPar) { out.push(newPar); replacedPar = true; }
+      continue;
+    }
+    out.push(line);
+  }
+  if (!replacedPage) out.push(newPage);
+  if (!replacedPar) out.push(newPar);
+  return out;
+}
+
+/** 文档主题预设（设计页签）：标题/链接强调色 + 可读性配色，写入 preamble 的 `#show` 规则。 */
+export interface DesignPreset {
+  id: string;
+  label: string;
+  headingColor: string;
+  linkColor: string;
+}
+
+export const DESIGN_PRESETS: DesignPreset[] = [
+  { id: 'classic', label: '经典蓝', headingColor: '#1f4e79', linkColor: '#2b579a' },
+  { id: 'ink', label: '水墨', headingColor: '#1f1f1f', linkColor: '#4b5563' },
+  { id: 'emerald', label: '松石绿', headingColor: '#0f5f52', linkColor: '#0d7a68' },
+  { id: 'crimson', label: '朱砂', headingColor: '#8c1d1d', linkColor: '#b91c1c' },
+  { id: 'violet', label: '紫藤', headingColor: '#4c1d95', linkColor: '#6d28d9' },
+];
+
+/** 应用文档主题预设：替换旧的 `#show heading:` / `#show link:` 行，保留其它 preamble。 */
+export function applyDesignToPreamble(preamble: string[], presetId: string): string[] {
+  const preset = DESIGN_PRESETS.find((p) => p.id === presetId) ?? DESIGN_PRESETS[0];
+  const filtered = preamble.filter(
+    (line) => !/^\s*#show heading:\s*set text\(fill:/.test(line) && !/^\s*#show link:\s*set text\(fill:/.test(line),
+  );
+  return [
+    ...filtered,
+    `#show heading: set text(fill: rgb("${preset.headingColor}"))`,
+    `#show link: set text(fill: rgb("${preset.linkColor}"))`,
+  ];
+}
+
+/** 从 preamble 识别当前文档主题预设 id（找不到时回退 classic）。 */
+export function designFromPreamble(preamble: string[]): string {
+  const joined = preamble.join('\n');
+  const color = /#show heading:\s*set text\(fill:\s*rgb\("([^"]+)"\)\)/.exec(joined)?.[1];
+  const found = DESIGN_PRESETS.find((p) => p.headingColor === color);
+  return found?.id ?? 'classic';
 }
 
 /** 字号选项：中文号数 + pt 双模式。 */
