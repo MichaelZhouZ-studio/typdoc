@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.0.3（真实图形编辑 + Typst 编译预览 + 导航/批注/审阅/图片）**。
+界面不向普通用户暴露源码。**当前版本：v0.0.4（默认 .typz 暂存草稿 + Word 式文件生命周期 + 表格基础 + 查找替换 + 本地版本快照 + 打印预览 + 插件入口预留）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,17 @@
 
 ---
 
-## 1. v0.0.3 范围
+## 1. v0.0.4 范围（新增）
+
+功能对标 Word 的官方参考来源与 TypDoc 实现位置见 [`docs/word-reference.md`](docs/word-reference.md)。
+
+- **P0 默认 .typz + Word 式文件生命周期**：新建文档默认 `.typz`，先在应用缓存目录 `<app_cache_dir>/drafts/<uuid>/` 建暂存草稿，窗口标题「未命名 1 - TypDoc」「未命名 2 - TypDoc」，不直接落用户目录、不进最近文件；编辑期间自动保存到草稿；关闭窗口/文档时如未保存弹出「保存 / 不保存 / 取消」（Tauri 2 `onCloseRequested` 拦截）；异常退出后重启提示恢复草稿；保存对话框默认 `.typz` 并允许另存 `.typ`。
+- **P1 表格基础**：插入 → 表格（指定行列、首行表头）、单元格编辑、增删行/列、删除表格；序列化为 Typst `#table(columns: N, ..)`，反解析自身生成表格，外部复杂表格按 `verbatimBlock` 保留；不做合并单元格、嵌套表格、复杂边框、表格内公式。
+- **P1 查找替换**：Ctrl+F / Ctrl+H 或 Ribbon「开始 → 查找/替换」；上一个/下一个、替换当前、全部替换、区分大小写、匹配高亮；与导航「结果」共享查询；替换进入撤销栈。
+- **P2 本地版本快照**：保存/自动保存时按文档路径哈希在应用数据目录生成明文件快照（`main.typ`/`typst.toml`/`state.json`/`assets/`），右侧「版本历史」查看时间线、文本行 diff、还原到某快照（还原前自动为当前内容存快照）；选项可开关、设上限（默认 20）、清理旧快照。
+- **P3 打印预览与插件入口**：基于真实 Typst PDF 导出提供打印预览与系统打印入口；`src/plugins/PluginHost.ts` 定义 `manifest.json` 贡献点（Ribbon 按钮 / 命令 / 设置页 / 状态栏项）与受限 API（可读文档模型、读写 sidecar、调用命令，禁止直接改 `.typ`）；第一方「Git 集成」「AI 助手」仅空壳声明，作为 v0.1.x / 1.0 插件机制基础。
+
+## 2. v0.0.3 范围
 
 ### P0 视觉与选项页修复
 - 选项页重做为 Word「文件 → 选项」结构：左侧分类（常规 / 显示 / 保存 / 语言 / 高级 / 关于）、
@@ -50,7 +60,7 @@
 
 ---
 
-## 2. 环境与工具链（本机实测）
+## 3. 环境与工具链（本机实测）
 
 | 组件 | 版本 / 说明 |
 |---|---|
@@ -68,7 +78,7 @@
 
 ---
 
-## 3. 启动与构建
+## 4. 启动与构建
 
 ```bash
 cd C:\typdoc
@@ -83,33 +93,35 @@ cd C:\typdoc && npm run tauri build
 ```
 
 应用配置目录：`%APPDATA%\com.typdoc.app\`（`settings.json`、`recent_files.json`）；
-新建文档默认位于系统「文档」目录。
+暂存草稿位于 `<app_cache_dir>\drafts\<uuid>\`；本地版本快照位于 `<app_data_dir>\snapshots\<hash>\`；
+另存为对话框默认打开系统「文档」目录且默认 `.typz`。
 
 ---
 
-## 4. 构建与验收命令结果（v0.0.3）
+## 5. 构建与验收命令结果（v0.0.4）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run build` | PASS（tsc + vite build，97 modules） |
+| `npm run build` | PASS（tsc + vite build） |
+| `node scripts/verify-core.mjs` | PASS，9/9（修订差分、序列化、preamble 联动、表格往返、外部表格 verbatim、查找匹配、快照 diff、插件贡献点） |
 | `cd src-tauri && cargo check` | PASS，零错误零警告 |
 | `cd src-tauri && cargo build` | PASS |
-| `cd src-tauri && cargo test` | PASS，3/3（真实 Typst 离线中文编译、.typz 往返、默认字体回归） |
+| `cd src-tauri && cargo test` | PASS，4/4（真实 Typst 离线中文编译、中文表格 SVG、.typz 往返、默认字体回归） |
 | `npm run tauri build` | PASS，NSIS + MSI 双包 |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.0.3"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.0.4"`、
 `bundle.targets = ["nsis", "msi"]`。输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
 
 | 产物 | 路径 |
 |---|---|
 | 免安装调试版 | `C:\typdoc-target\debug\typdoc.exe` |
 | 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` |
-| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.0.3_x64-setup.exe`（10.07 MiB） |
-| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.0.3_x64_en-US.msi`（14.23 MiB） |
+| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.0.4_x64-setup.exe` |
+| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.0.4_x64_en-US.msi` |
 
 ---
 
-## 5. 目录结构
+## 6. 目录结构
 
 ```text
 C:\typdoc\
@@ -131,9 +143,10 @@ C:\typdoc\
 
 ---
 
-## 6. 已知限制与风险
+## 7. 已知限制与风险
 
-- 表格、脚注、目录、交叉引用、多栏布局、模板商店、云同步、登录、多人协作均在范围外（表格留待 v0.0.4）。
+- 表格不做合并单元格、嵌套表格、复杂边框、表格内公式；脚注、目录、交叉引用、多栏布局、
+  模板商店、云同步、登录、多人协作均在范围外。
 - 外部 `.typ` 为**基础反解析**：已识别标题、段落、列表、`*strong*`/`_em_`/`#link`/`#text` 等；
   其他 `#` 指令与公式以 `verbatimBlock` 原样保留，不作结构化编辑。
 - 审阅模式为 Word 式可编辑修订：直接打字/删除即记录插入（作者色下划线）与删除（作者色删除线），
@@ -145,9 +158,9 @@ C:\typdoc\
 
 ---
 
-## 7. 明天人工验收步骤（建议顺序）
+## 8. 人工验收步骤（建议顺序）
 
-1. **安装**：运行 `TypDoc_0.0.3_x64-setup.exe`（或 MSI），启动后确认标题 `TypDoc`、开始页无崩。
+1. **安装**：运行 `TypDoc_0.0.4_x64-setup.exe`（或 MSI），启动后确认标题 `TypDoc`、开始页无崩。
 2. **测试 4 回归**：选项 → 常规 → 「新建文档默认中文字体」等线改宋体 → 点「确定」→
    检查标签不竖排、无横向滚动条 → 关闭重开 → 新建空白文档 → 确认生成源码含 `"SimSun"` 且页面不崩。
 3. **主题与防闪烁**：切深色 / 经典蓝 / 跟随系统，改 Windows 深色模式验证实时响应；关闭重开确认不闪浅色。
@@ -167,3 +180,12 @@ C:\typdoc\
 9. **图片与链接**：插入本地图片与链接 → 保存 `.typz` → 用压缩软件确认根目录含 `main.typ`、
    `typst.toml`、`assets/`、可选 `state.json`；重新打开确认不丢文件；确认预览显示图片。
 10. **最近文件**：搜索过滤、清空记录、重启后设置项恢复。
+
+### v0.0.4 新增回归
+
+11. **默认 .typz 与暂存草稿**：新建文档 → 观察原生窗口标题「未命名 1 - TypDoc」且最近文件不新增 → 直接输入中文，等待自动保存 → 无崩溃；关闭窗口（Alt+F4）→ 弹出「保存 / 不保存 / 取消」→ 选「不保存」，确认 `<app_cache_dir>\drafts\` 中对应草稿被清理。
+12. **草稿转正式文件**：新建 → 编辑 → 关闭 → 选「保存」→ 保存对话框默认文件名 `未命名 1.typz` 且默认过滤器 `.typz`（同时可选 `.typ`）→ 保存后最近文件出现该文档、重新打开内容完整；再试一次「另存 .typ」确认兼容格式可用。
+13. **已保存文档关闭询问**：打开已保存文档 → 不修改直接关闭（不询问）；修改后关闭（询问，三按钮均有效）。
+14. **异常退出恢复**：新建并编辑草稿后强制结束 `typdoc.exe` 进程 → 重新启动 → 弹出「发现未正常关闭的草稿」→ 点「恢复」确认内容回归。
+15. **表格与查找替换**：插入 → 表格（3×3、首行表头）→ 输入中文表头与单元格 → 试「＋行 / －列 / 删除表格」，右侧预览确认中文 `#table(...)` 渲染；Ctrl+F 输入中文，验证高亮/上一个/下一个；Ctrl+H 替换当前与全部替换，确认 Ctrl+Z 可撤销；导航「结果」与查找查询一致。
+16. **版本快照与打印预览**：保存两次文档 → 右侧「版本历史」查看时间线、点「查看 diff」、点「还原到此版本」确认还原前自动生成当前快照；选项 → 保存调整快照上限与清理；点「打印预览」确认页面预览与「系统打印（打开 PDF）」可用。
