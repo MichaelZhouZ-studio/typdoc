@@ -2,6 +2,21 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.7 (2026-12-31)
+
+止血版：只修 v0.1.6 暴露的三个缺陷，不新增功能、不改 UI 视觉、不改 `.typz` 格式。基线 `v0.1.6`（`79e953c`）。
+
+### Fixed
+- **P0-1 彻底删除底图叠影（架构性移除）**：移除 `EditorPage` 中把真实排版层作为编辑层底图的全部逻辑（`renderMode` 默认 `off`），删除 `PageRenderLayer` 的 `underlay` 模式与 `opacity`、删除 `pageGeometry.ts` 的 `clampRenderOpacity`、删除视图页签「底图叠影 / 分页视图 / 关闭底图」三选一与透明度滑块（改为「分页预览 / 关闭」两项）、删除 `.stage.stage-underlay .paper` 与 `.w-opacity-slider` CSS。编辑态任何时刻都是单层 HTML；分页预览为独立只读互斥视图（`PageRenderLayer` 仅在 `renderMode==='pages'` 时渲染，隐藏编辑纸张并禁用编辑，提供「返回编辑」按钮，可滚动/缩放）。顶部细条文案改为「真实排版校准 · N 页 · Xms」，不再含「底图叠影」。保留：`compile_pages` 单次编译复用、导航页面真实 SVG 缩略图与跳页、右侧「编译结果」面板、光标页估算与状态栏「第 X/Y 页」、编译失败保留上次成功渲染。
+- **P0-2 重复标题 / 重复正文（单一真源 + 防回归断言）**：按「新建 → 保存 → 重开」「草稿恢复」「旧 `.typz`」链路实测，模型层顶层标题节点恒为 1；画布上第二份「未命名 4」来自底图叠影：`PageRenderLayer` 以 underlay 模式把 Typst 渲染页（含 `= 标题`）垫在 TipTap 编辑层（同一标题）下方，两套排版引擎错位导致视觉重复与正文/表格重叠。随 P0-1 移除后恢复单一真源：有 `model` 快照时以 model 为准，`main.typ` 只提供 preamble 与无 model 时的兜底解析；新增断言覆盖四条路径与「model 优先」规则。
+- **P0-3 清除测试内容残留**：`Z1/Z2/W1/W2` 验收测试表格仅存在于历史验收测试保存的 `D://User//Documents//未命名 4.typz` 的 `main.typ` 与 `state.json.model` 中（以及其解压工作目录 `%TEMP%\typdoc-typz\...` 与快照副本）；默认模板（Rust `default_typst_source` / 前端 `buildDefaultTypstSource`）、`app_cache\drafts`、构建产物中均无 fixture 残留（dist 中 `Z1` 仅为压缩变量名巧合）。已清理 `%TEMP%\typdoc-typz` 残留工作目录；新建空白文档初始内容仍严格只有「未命名 N」标题与正文占位。新增断言：新建序列化后不含 `Z1/Z2/W1/W2/验收/测试表格`，模型顶层只有 heading+paragraph、无 table；verify-dom 断言新建画布 DOM 无 `<table>` 元素。确认草稿「稍后处理」忽略标记逻辑未被破坏。
+
+### Tests
+- `verify-core.mjs` 29/29；`verify-dom.mjs` 193 项；`cargo test --release` 19/19。
+
+### Docs
+- 更新 `README.md` 第 1 节范围、第 8 节已知限制、第 9 节 v0.1.7 验收；`docs/stage-b-prototype.md` 标记底图叠影已废弃并保留单次编译复用/分页预览说明；`docs/tech-debt.md` 新增 #36–#40。
+
 ## 0.1.6 (2026-12-31)
 
 承接 v0.1.5：主题模型改为「皮肤 × 模式」双跟随系统；按 Word 截图复刻样式库/页眉页脚/文本框/页面设置/目录与交叉引用；阶段 B 收尾与低风险技术债；GitHub Release 自动化。基线 `v0.1.5`（`b3d2c6a`）。
