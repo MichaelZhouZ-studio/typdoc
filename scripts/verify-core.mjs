@@ -220,10 +220,204 @@ assert.ok(/\.w-tab\s*\{[^}]*flex:\s*0 0 auto/s.test(wordCss), '.w-tab 必须禁�
 assert.ok(/\.w-tab-row\s*\{[^}]*flex-wrap:\s*nowrap/s.test(wordCss), '.w-tab-row 必须水平不换行');
 assert.ok(/\.editor-mount\s*\{[^}]*flex:\s*1 1 0[^}]*width:\s*0/s.test(wordCss), 'editor-mount 必须占满剩余宽度');
 assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-height:\s*0/s.test(globalCss), '画布列需 flex:1 1 0 + min-width/min-height:0');
-assert.ok(/\.side-panel\s*\{[^}]*flex:\s*0 0 300px/s.test(globalCss), '右侧面板固定列宽且可折叠');
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
-assert.equal(tauriConf.app.windows[0].decorations, true, 'v0.1.1 回退原生标题栏保证窗口可用');
-assert.equal(tauriConf.version, '0.1.1');
+assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
+assert.equal(tauriConf.version, '0.1.2');
 
-console.log('verify-core: 14/14 PASS');
+// 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
+const newDocSource = [
+  '#import "@preview/pointless-size:0.1.3": zh, zihao',
+  '#set document(title: "往返测试")',
+  '#set page(paper: "a4", margin: (x: 2.5cm, y: 2.5cm))',
+  '#set text(',
+  '  font: ("DengXian", "SimSun"),',
+  '  lang: "zh",',
+  '  region: "CN",',
+  '  size: zh(5),',
+  ')',
+  '#set par(justify: true, first-line-indent: (amount: 2em, all: true))',
+  '',
+  '= 未命名 1',
+  '',
+  '在这里开始输入正文。',
+  '',
+].join('\n');
+const newParsed = model.parseTypstToModel(newDocSource);
+assert.ok(newParsed.preamble.some((l) => l.trim() === '#set text('), 'preamble 应包含 #set text( 起始行');
+assert.ok(newParsed.preamble.some((l) => l.trim() === ')'), 'preamble 应包含 #set text 的闭合括号行');
+assert.ok(newParsed.preamble.some((l) => l.includes('first-line-indent')), 'preamble 应包含 #set par 整行');
+const newBodyTypes = newParsed.doc.content.map((n) => n.type);
+assert.deepEqual(newBodyTypes, ['heading', 'paragraph'], '正文只应有标题与段落，不得出现源码段落/源码块: ' + JSON.stringify(newBodyTypes));
+assert.ok(!JSON.stringify(newParsed.doc).includes('#set text('), '画布模型不得包含 #set text 源码');
+assert.ok(!JSON.stringify(newParsed.doc).includes('font: ('), '画布模型不得包含 font 源码');
+assert.equal(newParsed.unmodeledCount, 0);
+const newRebuilt = model.serializeModelToTypst(newParsed.preamble, newParsed.doc);
+assert.equal(model.validateTypstBalance(newRebuilt), null, '重新拼接后的源码括号必须配对');
+assert.ok(!newRebuilt.includes('#set text(\n\n'), '不得重复拼接 preamble 或产生空 preamble 块');
+assert.equal((newRebuilt.match(/#set text\(/g) ?? []).length, 1, 'preamble 只能拼接一次');
+const reopened = model.parseTypstToModel(newRebuilt);
+assert.deepEqual(reopened.preamble, newParsed.preamble, '二次打开 preamble 应完全一致');
+assert.deepEqual(reopened.doc, newParsed.doc, '二次打开正文模型应完全一致');
+assert.equal(model.validateTypstBalance(model.serializeModelToTypst(reopened.preamble, reopened.doc)), null);
+
+// 16. P0 富文本 + 图片 + 3×3 表格保存→重开→再保存，两次往返一致且无 unclosed delimiter
+const headerCell = (text) => ({ type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+const bodyCell = (text) => ({ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+const richDoc = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '项目标题' }] },
+    {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: '普通中文，含特殊字符 a*b_c#d[e]@f\\g' },
+        { type: 'text', text: '加粗', marks: [{ type: 'bold' }] },
+        { type: 'text', text: '斜体', marks: [{ type: 'italic' }] },
+        { type: 'text', text: '下划线', marks: [{ type: 'underline' }] },
+        { type: 'text', text: '大字', marks: [{ type: 'textStyle', attrs: { fontFamily: 'DengXian', zhArg: 4, color: '#ff0000' } }] },
+      ],
+    },
+    { type: 'paragraph', content: [{ type: 'text', text: '第二段中文正文。' }] },
+    { type: 'image', attrs: { src: 'data:image/png;base64,iVBORw0KGgo=', relPath: 'assets/pic.png' } },
+    {
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [headerCell('列1'), headerCell('列2'), headerCell('列3')] },
+        { type: 'tableRow', content: [bodyCell('甲'), bodyCell('乙'), bodyCell('丙')] },
+        { type: 'tableRow', content: [bodyCell('1'), bodyCell('2'), bodyCell('3')] },
+      ],
+    },
+  ],
+};
+const richPreamble = model.preambleFromSettings({ ...defaultsMod.DEFAULT_SETTINGS }, '往返测试', installedFonts);
+const richTyp1 = model.serializeModelToTypst(richPreamble, richDoc);
+assert.equal(model.validateTypstBalance(richTyp1), null, '富文本文档源码括号必须配对');
+const richParsed1 = model.parseTypstToModel(richTyp1);
+assert.equal(richParsed1.unmodeledCount, 0, '富文本文档不应有源码块: ' + JSON.stringify(richParsed1.doc.content.map((n) => n.type)));
+assert.deepEqual(richParsed1.doc.content.map((n) => n.type), ['heading', 'paragraph', 'paragraph', 'image', 'table']);
+assert.equal(richParsed1.doc.content[3].attrs.relPath, 'assets/pic.png');
+assert.equal(richParsed1.doc.content[4].content.length, 3);
+assert.equal(richParsed1.doc.content[4].content[2].content[2].content[0].content[0].text, '3');
+const flatRich = JSON.stringify(richParsed1.doc);
+assert.ok(flatRich.includes('普通中文，含特殊字符 a*b_c#d[e]@f\\\\g'), '特殊字符转义应还原');
+assert.ok(flatRich.includes('加粗') && flatRich.includes('斜体') && flatRich.includes('下划线') && flatRich.includes('大字'));
+assert.ok(flatRich.includes('"bold"') && flatRich.includes('"italic"') && flatRich.includes('"underline"'));
+assert.ok(flatRich.includes('"zhArg":4') && flatRich.includes('"#ff0000"') && flatRich.includes('"DengXian"'), '内联字号/颜色/字体应还原为 mark');
+assert.ok(!flatRich.includes('#text('), '画布模型不得残留 #text 源码');
+const richTyp2 = model.serializeModelToTypst(richParsed1.preamble, model.parseTypstToModel(richTyp1).doc);
+const richParsed2 = model.parseTypstToModel(richTyp2);
+const richTyp3 = model.serializeModelToTypst(richParsed2.preamble, richParsed2.doc);
+assert.equal(richTyp3, richTyp2, '二次保存/打开的 .typ 必须完全一致（无累积漂移）');
+assert.equal(model.validateTypstBalance(richTyp2), null, '二次保存不得出现 unclosed delimiter');
+
+// 17. 边界：空文档、仅标题、仅图片、仅表格都能往返且括号配对
+const edgeDocs = [
+  { type: 'doc', content: [{ type: 'paragraph' }] },
+  { type: 'doc', content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '只有标题' }] }] },
+  { type: 'doc', content: [{ type: 'image', attrs: { relPath: 'assets/only.png', src: 'assets/only.png' } }] },
+  { type: 'doc', content: [richDoc.content[4]] },
+];
+for (const edge of edgeDocs) {
+  const typ = model.serializeModelToTypst(richPreamble, edge);
+  assert.equal(model.validateTypstBalance(typ), null, '边界文档括号必须配对');
+  const first = model.parseTypstToModel(typ);
+  const secondTyp = model.serializeModelToTypst(first.preamble, first.doc);
+  const second = model.parseTypstToModel(secondTyp);
+  assert.deepEqual(second.doc, first.doc, '边界文档二次往返应一致');
+}
+const emptyOnly = model.serializeModelToTypst([], { type: 'doc', content: [] });
+assert.equal(model.validateTypstBalance(emptyOnly), null);
+const emptyParsed = model.parseTypstToModel('');
+assert.equal(emptyParsed.doc.content[0].type, 'paragraph');
+
+// 18. 括号配对校验能识别 unclosed delimiter / 多余括号，并能恢复 v0.1.1 残留的损坏 preamble
+assert.ok(model.validateTypstBalance('#set text(\n  font: ("DengXian"),\n') !== null, '未闭合的 #set text( 必须报错');
+assert.ok(model.validateTypstBalance('#set par(justify: true))') !== null, '多余右括号必须报错');
+assert.equal(model.validateTypstBalance('#set text(\n  font: ("DengXian", "SimSun"),\n  size: zh(5),\n)'), null);
+const legacyBroken = '#set text(\n\n  font: ("DengXian", "SimSun"),\n  size: zh(5),\n)\n#set par(justify: true)\n\n= 标题\n\n正文';
+const legacyParsed = model.parseTypstToModel(legacyBroken);
+assert.ok(legacyParsed.preamble.some((l) => l.includes('font: ("DengXian"')), '损坏 preamble 的续行应被收进隐藏配置');
+assert.deepEqual(legacyParsed.doc.content.map((n) => n.type), ['heading', 'paragraph']);
+assert.equal(model.validateTypstBalance(model.serializeModelToTypst(legacyParsed.preamble, legacyParsed.doc)), null, '恢复后源码应重新配对');
+
+// 19. sidecar 锚点：未决插入/删除/批注的保存→重开定位（纯文本坐标）
+const anchorMod = loadTS('../src/editor/sidecarMarks.ts');
+const plainFlat = '第一段正文，修订测试。第二段继续。';
+const insertAnchor = { before: '第一段正文，', after: '修订测试。' };
+const insertPlan = anchorMod.planRestore(plainFlat, [], [
+  { id: 'r-ins', kind: 'insert', text: '新增内容', status: 'pending', anchor: insertAnchor },
+]);
+assert.deepEqual(insertPlan, [{ id: 'r-ins', kind: 'insert', from: 6, to: 6, text: '新增内容' }], '未决插入应按前后文落到原间隙');
+const deleteAnchor = { before: '第一段正文，', after: '测试。' };
+const deletePlan = anchorMod.planRestore(plainFlat, [], [
+  { id: 'r-del', kind: 'delete', text: '修订', status: 'pending', anchor: deleteAnchor },
+]);
+assert.deepEqual(deletePlan, [{ id: 'r-del', kind: 'delete', from: 6, to: 8 }], '未决删除应定位到原文字范围');
+const commentPlan = anchorMod.planRestore(plainFlat, [
+  { id: 'c1', quote: '第二段', anchor: { before: '测试。', after: '继续。' } },
+], []);
+assert.deepEqual(commentPlan, [{ id: 'c1', kind: 'comment', from: 11, to: 14 }], '批注应按锚点恢复高亮范围');
+const fallbackPlan = anchorMod.planRestore('甲乙丙丁', [{ id: 'c2', quote: '丙丁' }], []);
+assert.deepEqual(fallbackPlan, [{ id: 'c2', kind: 'comment', from: 2, to: 4 }], '没有锚点的旧批注退化为按 quote 查找');
+const acceptedPlan = anchorMod.planRestore(plainFlat, [], [
+  { id: 'r-ok', kind: 'insert', text: '已被接受的插入', status: 'accepted', anchor: insertAnchor },
+]);
+assert.equal(acceptedPlan.length, 0, '已处理的修订不再恢复标记');
+// collectMarkRanges：模拟 ProseMirror 文本节点，连续同 id 合并为一段
+const markDoc = {
+  descendants(cb) {
+    const nodes = [
+      { isText: true, text: '甲乙', marks: [{ type: { name: 'typdocComment' }, attrs: { commentId: 'c1' } }] },
+      { isText: true, text: '丙', marks: [] },
+      { isText: true, text: '丁戊', marks: [{ type: { name: 'typdocComment' }, attrs: { commentId: 'c1' } }] },
+    ];
+    for (const n of nodes) cb(n, 0);
+  },
+};
+const ranges = anchorMod.collectMarkRanges(markDoc, 'typdocComment');
+assert.deepEqual(ranges.map((r) => [r.id, r.from, r.to]), [['c1', 0, 2], ['c1', 3, 5]]);
+const anchored = anchorMod.anchorForRange('0123456789', 3, 5, 2);
+assert.deepEqual(anchored, { before: '12', after: '56' });
+assert.deepEqual(anchorMod.locateAnchor('0123456789', anchored, ''), { from: 3, to: 3 });
+assert.deepEqual(anchorMod.locateAnchor('012X56789', anchored, 'X'), { from: 3, to: 4 });
+
+// 20. v0.1.2 交互/样式约束：Ribbon 不重叠、审阅提示细条可关闭、审阅批注独立、快捷键存在、保存走校验
+assert.ok(/\.w-icon-btn\s*\{[^}]*flex:\s*0 0 auto/s.test(wordCss), 'Ribbon 小按钮必须禁止压缩');
+assert.ok(/\.w-icon-btn\.small\s*\{[^}]*[;{\s]width:\s*auto/s.test(wordCss), '带文字按钮必须自适应宽度，禁止固定 58px 造成文字重叠');
+assert.ok(!/\.w-icon-btn\.small\s*\{[^}]*[;{\s]width:\s*58px/s.test(wordCss), '不得回退到固定 58px 宽度');
+assert.ok(/\.w-edit-stack\s+\.w-icon-btn\.small\s*\{[^}]*height:\s*22px/s.test(wordCss), '堆叠按钮高度需装进 96px Ribbon');
+assert.ok(/\.w-insert-row\s*\{[^}]*flex-wrap:\s*nowrap/s.test(wordCss), '功能按钮行不得换行压缩');
+assert.ok(/\.side-panel\s*\{[^}]*width:\s*var\(--side-panel-width,\s*280px\)/s.test(globalCss), '右侧面板默认 280px 且支持拖拽宽度');
+assert.ok(globalCss.includes('.side-panel-resizer'), '右侧面板需有拖拽调宽手柄');
+assert.ok(/\.side-panel\s*\{[^}]*flex:\s*0 1 auto/s.test(globalCss), '窄窗允许收缩但不自动折叠');
+assert.ok(/\.track-changes-bar\s*\{[^}]*height:\s*26px/s.test(globalCss), '审阅提示应为独立细条');
+assert.ok(globalCss.includes('.verbatim-block-toggle'), '高级源码块默认折叠 NodeView 样式缺失');
+const sidePanelSrc = readFileSync(fileURLToPath(new URL('../src/components/EditorSidePanels.tsx', import.meta.url)), 'utf8');
+for (const token of ['side-panel-resizer', 'side-panel-tabs', 'side-tab', 'side-close', 'comment-draft', '全部接受', '全部拒绝', '插入修订', '删除修订']) {
+  assert.ok(sidePanelSrc.includes(token), `侧栏缺少交互结构：${token}`);
+}
+const ribbonSrc = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
+assert.ok(!ribbonSrc.includes('w-placeholder-hint'), 'Ribbon 内不得放大段状态提示（已移到独立细条）');
+for (const token of ['Ctrl+Alt+M', 'Ctrl+Shift+E', '全部接受', '全部拒绝', '修订开关']) {
+  assert.ok(ribbonSrc.includes(token), `Ribbon 缺少审阅/批注入口或快捷键提示：${token}`);
+}
+assert.ok(!editorSrc.includes("window.prompt('批注内容"), '批注必须用右侧内联卡片，不再用 window.prompt');
+for (const token of ['buildSavableSource', 'validateTypstBalance', 'commentDraft', 'resolveAllSuggestions', 'key === \'e\' && e.shiftKey', "case '1':", 'onNewBlank', 'onOpen']) {
+  assert.ok(editorSrc.includes(token), `编辑页缺少 v0.1.2 关键逻辑：${token}`);
+}
+assert.ok(editorSrc.indexOf('const buildSavableSource') < editorSrc.indexOf('const doSave'), 'doSave 必须调用保存前同步/校验');
+const settingsRs = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/settings.rs', import.meta.url)), 'utf8');
+for (const combo of ['Ctrl + N', 'Ctrl + O', 'Ctrl + S', 'Ctrl + P', 'Ctrl + B', 'Ctrl + I', 'Ctrl + U', 'Ctrl + F', 'Ctrl + H', 'Ctrl + 1 / 2 / 3', 'Ctrl + Alt + M', 'Ctrl + Shift + E']) {
+  assert.ok(settingsRs.includes(combo), `帮助快捷键列表缺少：${combo}`);
+}
+const filesRs = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/files.rs', import.meta.url)), 'utf8');
+assert.ok(filesRs.includes('ensure_saveable'), '保存前必须做编译校验');
+assert.ok(filesRs.includes('write_text_atomic') && filesRs.includes('typz.tmp'), '保存必须原子替换，失败不覆盖原文件');
+assert.ok(filesRs.includes('state.json'), 'sidecar 为空时需清理旧 state.json');
+const extSrc = readFileSync(fileURLToPath(new URL('../src/editor/extensions.ts', import.meta.url)), 'utf8');
+for (const token of ['collectSuggestionRuns', 'mergeOffset', 'verbatim-block-toggle', 'addNodeView']) {
+  assert.ok(extSrc.includes(token), `扩展层缺少 v0.1.2 逻辑：${token}`);
+}
+
+console.log('verify-core: 20/20 PASS (含 30+ 项 v0.1.2 回归断言)');

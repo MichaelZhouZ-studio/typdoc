@@ -160,6 +160,11 @@ export function documentTypographyFromPreamble(
   return { font, sizeValue, sizePt: pt, zhArg };
 }
 
+const MARK_ORDER: Record<string, number> = {
+  color: 0, highlight: 1, underline: 2, strike: 3, fontSize: 4, fontFamily: 5,
+  bold: 6, italic: 7, link: 8, textStyle: 9,
+};
+
 export function serializeInline(node: DocNode): string {
   if (node.type === 'text') {
     // 未决插入修订不写入正式 .typ；未决删除的文本仍按原文保留，接受删除后才移除。
@@ -167,7 +172,11 @@ export function serializeInline(node: DocNode): string {
       return '';
     }
     let out = escapeTypstText(node.text ?? '');
-    for (const mark of node.marks ?? []) {
+    // 固定 mark 包裹顺序，保证「保存→重开→再保存」两次序列化结果一致。
+    const marks = [...(node.marks ?? [])].sort(
+      (a, b) => (MARK_ORDER[a.type] ?? 20) - (MARK_ORDER[b.type] ?? 20),
+    );
+    for (const mark of marks) {
       const attrs = mark.attrs ?? {};
       switch (mark.type) {
         case 'bold':
@@ -307,83 +316,265 @@ export function serializeModelToTypst(preamble: string[], doc: DocNode): string 
   return [...preamble, '', body.join('\n\n'), ''].join('\n');
 }
 
-/** 解析行内 Typst 标记；无法建模的片段按原样保留在文本中。 */
-function parseInline(raw: string): DocNode[] {
+type InlineMark = { type: string; attrs?: Record<string, unknown> };
+
+/** 从 `src[start]`（必须是开括号）起做括号配对扫描，跳过转义与字符串；支持嵌套。 */
+function findBalanced(
+  src: string,
+  start: number,
+  open: string,
+  close: string,
+): { inner: string; end: number } | null {
+  if (src[start] !== open) return null;
+  let depth = 1;
+  let i = start + 1;
+  let inner = '';
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\\' && i + 1 < src.length) {
+      inner += c + src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (c === '"' && open === '(') {
+      inner += c;
+      i += 1;
+      while (i < src.length) {
+        const d = src[i];
+        inner += d;
+        i += 1;
+        if (d === '\\' && i < src.length) {
+          inner += src[i];
+          i += 1;
+          continue;
+        }
+        if (d === '"') break;
+      }
+      continue;
+    }
+    if (c === open) {
+      depth += 1;
+    } else if (c === close) {
+      depth -= 1;
+      if (depth === 0) return { inner, end: i + 1 };
+    }
+    inner += c;
+    i += 1;
+  }
+  return null;
+}
+
+function findUnescaped(src: string, from: number, needle: string): number {
+  let i = from;
+  while (i < src.length) {
+    if (src[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (src[i] === needle) return i;
+    i += 1;
+  }
+  return -1;
+}
+
+function unescapeTypstString(text: string): string {
+  return text.replace(/\\(.)/g, '$1');
+}
+
+/**
+ * 解析行内 Typst 标记：支持嵌套的 #text(...)[...]、#link("...")[...]、#strike/_underline_/#highlight
+ * 与 *strong* / _em_；所有反斜杠转义都会还原为字面文本，保证特殊字符往返不丢。
+ */
+function parseInline(raw: string, inherited: InlineMark[] = []): DocNode[] {
   const nodes: DocNode[] = [];
   let buffer = '';
   let i = 0;
   const flush = () => {
-    if (buffer) {
-      nodes.push({ type: 'text', text: buffer });
-      buffer = '';
-    }
+    if (!buffer) return;
+    const node: DocNode = { type: 'text', text: buffer };
+    if (inherited.length > 0) node.marks = inherited.map((m) => ({ ...m, attrs: m.attrs ? { ...m.attrs } : undefined }));
+    nodes.push(node);
+    buffer = '';
   };
-  const wrap = (text: string, mark: { type: string; attrs?: Record<string, unknown> }) => {
-    if (!text) return;
-    nodes.push({ type: 'text', text, marks: [mark] });
+  const pushInner = (inner: string, marks: InlineMark[]) => {
+    flush();
+    for (const n of parseInline(inner, [...inherited, ...marks])) nodes.push(n);
   };
 
   while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < raw.length) {
+      buffer += raw[i + 1];
+      i += 2;
+      continue;
+    }
     const rest = raw.slice(i);
-    // #link("url")[text]
-    const link = /^#link\("([^"]*)"\)\[([^\]]*)\]/.exec(rest);
-    if (link) {
-      flush();
-      wrap(link[2], { type: 'link', attrs: { href: link[1] } });
-      i += link[0].length;
-      continue;
+
+    if (rest.startsWith('#link(')) {
+      const paren = findBalanced(raw, i + 5, '(', ')');
+      const bracket = paren ? findBalanced(raw, paren.end, '[', ']') : null;
+      const href = paren ? /^"((?:\\.|[^"])*)"\s*$/.exec(paren.inner.trim()) : null;
+      if (paren && bracket && href) {
+        pushInner(bracket.inner, [{ type: 'link', attrs: { href: unescapeTypstString(href[1]) } }]);
+        i = bracket.end;
+        continue;
+      }
     }
-    // #strike[...] / #underline[...] / #highlight[...]
-    const fnMark = /^#(strike|underline|highlight)\[([^\]]*)\]/.exec(rest);
+
+    if (rest.startsWith('#text(')) {
+      const paren = findBalanced(raw, i + 5, '(', ')');
+      const bracket = paren ? findBalanced(raw, paren.end, '[', ']') : null;
+      if (paren && bracket) {
+        const attrs = paren.inner;
+        const marks: InlineMark[] = [];
+        const color = /fill:\s*rgb\("((?:\\.|[^"])*)"\)/.exec(attrs);
+        const font = /font:\s*"((?:\\.|[^"])*)"\s*(?:,|$)/.exec(attrs);
+        const pt = /size:\s*([\d.]+)pt/.exec(attrs);
+        const zhArg = /size:\s*zh\(([\d.]+)\)/.exec(attrs);
+        if (color) marks.push({ type: 'color', attrs: { color: unescapeTypstString(color[1]) } });
+        if (font) marks.push({ type: 'fontFamily', attrs: { font: unescapeTypstString(font[1]) } });
+        if (pt) marks.push({ type: 'fontSize', attrs: { pt: Number(pt[1]) } });
+        else if (zhArg) marks.push({ type: 'fontSize', attrs: { zhArg: Number(zhArg[1]) } });
+        pushInner(bracket.inner, marks);
+        i = bracket.end;
+        continue;
+      }
+    }
+
+    const fnMark = /^#(strike|underline|highlight)\[/.exec(rest);
     if (fnMark) {
-      flush();
-      wrap(fnMark[2], { type: fnMark[1] });
-      i += fnMark[0].length;
-      continue;
+      const bracket = findBalanced(raw, i + fnMark[0].length - 1, '[', ']');
+      if (bracket) {
+        pushInner(bracket.inner, [{ type: fnMark[1] }]);
+        i = bracket.end;
+        continue;
+      }
     }
-    // #text(fill: rgb("#..."))[text] 或 #text(font: "...", size: ...)[text]
-    const textFn = /^#text\(([^)]*)\)\[([^\]]*)\]/.exec(rest);
-    if (textFn) {
-      flush();
-      const attrs = textFn[1];
-      const body = textFn[2];
-      const color = /fill:\s*rgb\("([^"]+)"\)/.exec(attrs);
-      const font = /font:\s*"([^"]+)"/.exec(attrs);
-      const pt = /size:\s*([\d.]+)pt/.exec(attrs);
-      const zhArg = /size:\s*zh\(([\d.]+)\)/.exec(attrs);
-      const marks: { type: string; attrs?: Record<string, unknown> }[] = [];
-      if (color) marks.push({ type: 'color', attrs: { color: color[1] } });
-      if (font) marks.push({ type: 'fontFamily', attrs: { font: font[1] } });
-      if (pt) marks.push({ type: 'fontSize', attrs: { pt: Number(pt[1]) } });
-      else if (zhArg) marks.push({ type: 'fontSize', attrs: { zhArg: Number(zhArg[1]) } });
-      nodes.push({ type: 'text', text: body, marks });
-      i += textFn[0].length;
-      continue;
+
+    if (ch === '*') {
+      const close = findUnescaped(raw, i + 1, '*');
+      if (close > i + 1) {
+        pushInner(raw.slice(i + 1, close), [{ type: 'bold' }]);
+        i = close + 1;
+        continue;
+      }
     }
-    // *strong* / _em_
-    const strong = /^\*([^*]+)\*/.exec(rest);
-    if (strong) {
-      flush();
-      wrap(strong[1], { type: 'bold' });
-      i += strong[0].length;
-      continue;
+    if (ch === '_') {
+      const close = findUnescaped(raw, i + 1, '_');
+      if (close > i + 1) {
+        pushInner(raw.slice(i + 1, close), [{ type: 'italic' }]);
+        i = close + 1;
+        continue;
+      }
     }
-    const em = /^_([^_]+)_/.exec(rest);
-    if (em) {
-      flush();
-      wrap(em[1], { type: 'italic' });
-      i += em[0].length;
-      continue;
-    }
-    buffer += raw[i];
+
+    buffer += ch;
     i += 1;
   }
   flush();
   return nodes.length > 0 ? nodes : [{ type: 'text', text: '' }];
 }
 
-const PREAMBLE_LINE = /^\s*#(import|set|let|show|show:\s)/;
+/** 文档级指令块起始行：仅这些可进入隐藏 preamble，正文里的同名指令会保留为源码块。 */
+const PREAMBLE_START = /^\s*#(?:import|set|let|show)\b/;
+/** 可以出现在正文行首的内联样式调用（段落以粗体/下划线/字号等开头时不能误判为源码块）。 */
+const INLINE_MARK_START = /^\s*#(?:text\(|underline\[|strike\[|highlight\[|link\()/;
 const IMAGE_LINE = /^\s*#image\(\s*"([^"]+)"\s*(?:,[^\n]*)?\)\s*$/;
+
+function isBodyBlockStart(line: string): boolean {
+  if (/^(={1,3}\s|-\s|\+\s|\$|```)/.test(line)) return true;
+  if (/^\s*#/.test(line)) return !INLINE_MARK_START.test(line);
+  return false;
+}
+
+/**
+ * 从 start 行起收集一条文档级指令块（按括号配对跨行），返回该块之后的行号。
+ * 例如 `#set text(` 块会一直收集到与之配对的 `)`；字符串与转义不参与计数。
+ * 若跨行块中途遇到空行仍未闭合，则只收集到该行，避免把正文整篇吞进 preamble。
+ */
+function scanBalancedBlock(lines: string[], start: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  let firstBlankAfterOpen = -1;
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (i > start && line.trim() === '' && depth > 0 && firstBlankAfterOpen < 0) {
+      firstBlankAfterOpen = i;
+    }
+    for (let j = 0; j < line.length; j += 1) {
+      const c = line[j];
+      if (quote) {
+        if (c === '\\') {
+          j += 1;
+          continue;
+        }
+        if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"') {
+        quote = '"';
+        continue;
+      }
+      if (c === '/' && line[j + 1] === '/') break;
+      if (c === '(' || c === '[' || c === '{') depth += 1;
+      else if (c === ')' || c === ']' || c === '}') depth -= 1;
+    }
+    if (depth <= 0 && !quote) return i + 1;
+  }
+  // 直到文件末尾仍未闭合：不吞掉正文，只保留到第一个空行之前。
+  return firstBlankAfterOpen > 0 ? firstBlankAfterOpen : lines.length;
+}
+
+/** 检查一段源码（生成的 preamble 或完整 .typ）括号/引号是否配对；返回首个错误描述或 null。 */
+export function validateTypstBalance(source: string): string | null {
+  const stack: { ch: string; line: number }[] = [];
+  const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+  let quote: string | null = null;
+  let line = 1;
+  let blockComment = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === '\n') line += 1;
+    if (blockComment > 0) {
+      if (c === '/' && source[i + 1] === '*') { blockComment += 1; i += 1; }
+      else if (c === '*' && source[i + 1] === '/') { blockComment -= 1; i += 1; }
+      continue;
+    }
+    if (quote) {
+      if (c === '\\') { i += 1; continue; }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"') { quote = '"'; continue; }
+    if (c === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      line += 1;
+      continue;
+    }
+    if (c === '/' && source[i + 1] === '*') { blockComment = 1; i += 1; continue; }
+    if (c === '(' || c === '[' || c === '{') {
+      stack.push({ ch: c, line });
+    } else if (c === ')' || c === ']' || c === '}') {
+      const top = stack.pop();
+      if (!top) return `第 ${line} 行出现多余的 "${c}"`;
+      if (top.ch !== pairs[c]) {
+        return `第 ${line} 行 "${c}" 与第 ${top.line} 行 "${top.ch}" 不匹配（unclosed delimiter）`;
+      }
+    }
+  }
+  if (quote) return '字符串未闭合（unclosed string）';
+  if (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    return `第 ${top.line} 行 "${top.ch}" 未闭合（unclosed delimiter）`;
+  }
+  return null;
+}
+
+/** 校验前端生成的 .typ 源码：先检查括号配对，返回 null 表示结构完整。 */
+export function validateGeneratedSource(source: string): string | null {
+  return validateTypstBalance(source);
+}
+
 
 /**
  * 反解析 TypDoc 生成的 `#image("assets/...")` 为 TipTap image 节点，
@@ -521,16 +712,23 @@ export function parseTypstToModel(source: string): {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const preamble: string[] = [];
   let idx = 0;
-  // 收集开头连续的文档级设置与导入；空行允许穿插
+  // 收集开头连续的文档级设置与导入块（按括号配对整块收集，不能只收 `#set text(` 一行）；
+  // 块间空行允许跳过；一旦遇到第一条正文行即停止，空行留给正文解析器忽略。
   while (idx < lines.length) {
     const line = lines[idx];
     if (line.trim() === '') {
-      idx += 1;
-      continue;
+      let next = idx + 1;
+      while (next < lines.length && lines[next].trim() === '') next += 1;
+      if (next < lines.length && PREAMBLE_START.test(lines[next])) {
+        idx = next;
+        continue;
+      }
+      break;
     }
-    if (PREAMBLE_LINE.test(line)) {
-      preamble.push(line);
-      idx += 1;
+    if (PREAMBLE_START.test(line)) {
+      const end = scanBalancedBlock(lines, idx);
+      preamble.push(...lines.slice(idx, end));
+      idx = end;
       continue;
     }
     break;
@@ -606,10 +804,10 @@ export function parseTypstToModel(source: string): {
       continue;
     }
     // 无法建模的独立 Typst 指令 / 公式等：原样保留，不覆盖
-    if (/^\s*(#|\$|@)/.test(line)) {
+    if (/^\s*(#|\$|@)/.test(line) && !INLINE_MARK_START.test(line)) {
       const buf = [line];
       i += 1;
-      while (i < bodyLines.length && bodyLines[i].trim() !== '' && /^\s*(#|\$|@)/.test(bodyLines[i])) {
+      while (i < bodyLines.length && bodyLines[i].trim() !== '' && /^\s*(#|\$|@)/.test(bodyLines[i]) && !INLINE_MARK_START.test(bodyLines[i])) {
         buf.push(bodyLines[i]);
         i += 1;
       }
@@ -622,7 +820,7 @@ export function parseTypstToModel(source: string): {
     while (
       i < bodyLines.length &&
       bodyLines[i].trim() !== '' &&
-      !/^(={1,3}\s|-\s|\+\s|#|\$|```)/.test(bodyLines[i])
+      !isBodyBlockStart(bodyLines[i])
     ) {
       para.push(bodyLines[i]);
       i += 1;

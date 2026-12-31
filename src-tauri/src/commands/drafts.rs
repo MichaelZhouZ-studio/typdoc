@@ -116,8 +116,13 @@ pub(crate) fn next_untitled_title(app: &AppHandle) -> String {
 /// 将 main.typ / state.json / typst.toml / assets 写入草稿或解压工作目录。
 pub(crate) fn write_document_work_dir(dir: &Path, doc: &DocumentFile) -> Result<(), String> {
     ensure_typz_skeleton(dir)?;
-    fs::write(dir.join("main.typ"), &doc.content)
-        .map_err(|e| format!("写入 main.typ 失败: {e}"))?;
+    let main = dir.join("main.typ");
+    let tmp = dir.join("main.typ.tmp");
+    fs::write(&tmp, &doc.content).map_err(|e| format!("写入 main.typ 失败: {e}"))?;
+    fs::rename(&tmp, &main).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换 main.typ 失败: {e}")
+    })?;
     match &doc.sidecar {
         Some(value) => {
             let text = serde_json::to_string_pretty(value)
@@ -275,6 +280,15 @@ pub(crate) fn commit_document_as(
             .cloned()
             .or_else(|| doc.assets_dir.as_ref().map(PathBuf::from))
     };
+
+    // 另存为正式文档前做 Typst 编译校验：校验失败不得写出损坏文件，也不清理草稿
+    let assets_for_validate = src_dir.clone().filter(|s| s.is_dir());
+    if let Err(errors) = crate::commands::typst_engine::validate_compile(&updated.content, assets_for_validate) {
+        return Err(format!(
+            "保存已取消：文档未通过 Typst 编译校验（草稿/原文件保持不变）。{}",
+            errors.join("；")
+        ));
+    }
 
     if format == "typ" {
         if let Some(parent) = target.parent() {

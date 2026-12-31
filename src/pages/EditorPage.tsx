@@ -13,6 +13,8 @@ import type { RevisionMeta } from '../editor/extensions';
 import { computeSelectionState } from '../editor/selection';
 import type { SelectionState } from '../editor/selection';
 import { applyFindQuery, findMatches, replaceAllMatches } from '../editor/findHighlight';
+import { flattenTextWithPositions } from '../editor/revisionDiff';
+import { anchorForRange, collectMarkRanges, locateComment as locateCommentAnchor, locateSuggestion } from '../editor/sidecarMarks';
 import { lineDiff } from '../editor/textDiff';
 import type { DiffLine } from '../editor/textDiff';
 import {
@@ -23,6 +25,7 @@ import {
   preambleFromSettings,
   sanitizePreambleFonts,
   serializeModelToTypst,
+  validateTypstBalance,
 } from '../editor/typstModel';
 import type { DocNode } from '../editor/typstModel';
 import { APP_AUTHOR } from '../services/defaults';
@@ -47,6 +50,8 @@ interface EditorPageProps {
   onSaveAs: (format: 'typ' | 'typz', content: string, sidecar: SidecarData | null) => Promise<void>;
   onExportPdf: (content: string) => Promise<void>;
   onBack: () => void;
+  onNewBlank: () => void;
+  onOpen: () => void;
   onNotify: (message: string) => void;
   onOpenBackstage: (section: BackstageSection) => void;
   onStats?: (stats: { pageCount: number; wordCount: number }) => void;
@@ -78,6 +83,8 @@ export function EditorPage({
   onSaveAs,
   onExportPdf,
   onBack,
+  onNewBlank,
+  onOpen,
   onNotify,
   onOpenBackstage,
   onStats,
@@ -139,6 +146,10 @@ export function EditorPage({
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('home');
   const [navTab, setNavTab] = useState<NavTab>('headings');
   const [sideTab, setSideTab] = useState<SideTab | null>('preview');
+  // 右侧面板默认 280px，可拖拽调宽、可关闭；窄窗时由 CSS 收缩而不自动折叠
+  const [sideWidth, setSideWidth] = useState(280);
+  const [showTrackBar, setShowTrackBar] = useState(true);
+  const [commentDraft, setCommentDraft] = useState<{ id: string; quote: string; body: string } | null>(null);
   const [showNav, setShowNav] = useState(settings.showNavPanel);
   const [showRuler, setShowRuler] = useState(settings.showRuler);
   const [showPreview, setShowPreview] = useState(true);
@@ -189,13 +200,53 @@ export function EditorPage({
 
   const sidecar = useCallback((): SidecarData | null => {
     if (comments.length === 0 && suggestions.length === 0 && mode === 'edit') return null;
-    return { version: 1, comments, suggestions, editorState: { mode } };
+    // 保存前把修订/批注的扁平文本范围转成前后文锚点，重开 .typz 时据此恢复标记
+    const editor = editorRef.current;
+    let flatText = '';
+    let commentRanges: ReturnType<typeof collectMarkRanges> = [];
+    let suggestionRanges: ReturnType<typeof collectMarkRanges> = [];
+    if (editor) {
+      flatText = flattenTextWithPositions(editor.state.doc).text;
+      commentRanges = collectMarkRanges(editor.state.doc, 'typdocComment');
+      suggestionRanges = collectMarkRanges(editor.state.doc, 'typdocSuggestion');
+    }
+    const anchoredComments = comments.map((c) => {
+      const range = commentRanges.find((r) => r.id === c.id);
+      return range ? { ...c, anchor: anchorForRange(flatText, range.from, range.to) } : c;
+    });
+    const anchoredSuggestions = suggestions.map((s) => {
+      if (s.status !== 'pending') return s;
+      const range = suggestionRanges.find((r) => r.id === s.id);
+      return range ? { ...s, anchor: anchorForRange(flatText, range.from, range.to) } : s;
+    });
+    return { version: 1, comments: anchoredComments, suggestions: anchoredSuggestions, editorState: { mode } };
   }, [comments, suggestions, mode]);
 
   const currentSource = useCallback((): string => {
+    // 单一可信链路：始终实时读取 TipTap 编辑器 JSON，绝不保存未同步的旧模型
     const json = editorRef.current?.getJSON();
     return json ? serializeModelToTypst(preamble, json) : doc.content;
   }, [preamble, doc.content]);
+
+  /**
+   * 保存前强制同步：读取当前编辑器状态 → 隐藏 preamble + 正文合成 → 括号配对校验。
+   * 编辑器尚未挂载或源码结构不闭合时返回 null，调用方必须中止保存。
+   */
+  const buildSavableSource = useCallback((): string | null => {
+    const editorInstanceNow = editorRef.current;
+    if (!editorInstanceNow) {
+      onNotify('编辑器尚未就绪，已取消保存');
+      return null;
+    }
+    const json = editorInstanceNow.getJSON();
+    const source = serializeModelToTypst(preamble, json);
+    const balanceError = validateTypstBalance(source);
+    if (balanceError) {
+      onNotify(`保存已取消：Typst 源码结构不闭合（${balanceError}）`);
+      return null;
+    }
+    return source;
+  }, [preamble, onNotify]);
 
   // 向 App 注册关闭询问 / 快照还原钩子
   useEffect(() => {
@@ -254,16 +305,30 @@ export function EditorPage({
       onTransaction: (transaction) => {
         const revision = transaction.getMeta('typdocRevision') as RevisionMeta | undefined;
         if (revision) {
-          setSuggestions((prev) => [
-            ...prev,
-            {
-              id: revision.id,
-              kind: revision.kind,
-              text: revision.text,
-              status: 'pending',
-              createdAt: revision.createdAt,
-            },
-          ]);
+          setSuggestions((prev) => {
+            const existing = prev.find((s) => s.id === revision.id);
+            if (existing) {
+              // 连续输入/删除并入同一修订：按字符偏移拼接文本，不新增条目
+              const offset = Math.max(0, Math.min(revision.mergeOffset ?? existing.text.length, existing.text.length));
+              const mergedText = existing.text.slice(0, offset) + revision.text + existing.text.slice(offset);
+              return prev.map((s) =>
+                s.id === revision.id
+                  ? { ...s, text: mergedText, author: s.author ?? revision.author, createdAt: revision.createdAt }
+                  : s,
+              );
+            }
+            return [
+              ...prev,
+              {
+                id: revision.id,
+                kind: revision.kind,
+                text: revision.text,
+                status: 'pending',
+                createdAt: revision.createdAt,
+                author: revision.author,
+              },
+            ];
+          });
           setDirty(true);
           setSaveStatus('未保存');
           setEditorTick((n) => n + 1);
@@ -283,6 +348,76 @@ export function EditorPage({
     // 仅随文档路径与图片资源水合完成重建；同一文档的切换模式用下方 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.path, hydratedInitial]);
+
+  // 重开 .typz 后按 sidecar 锚点恢复批注高亮与未决修订标记（只执行一次，不标脏）
+  const restoreSidecarRef = useRef<string | null>(null);
+  useEffect(() => {
+    const editor = editorInstance;
+    if (!editor) return;
+    if (restoreSidecarRef.current === doc.path) return;
+    restoreSidecarRef.current = doc.path;
+    const pending = suggestions.filter((s) => s.status === 'pending');
+    if (pending.length === 0 && comments.length === 0) return;
+    const markComment = editor.schema.marks.typdocComment;
+    const markSuggestion = editor.schema.marks.typdocSuggestion;
+    let applied = false;
+    const tr = editor.state.tr;
+    for (const s of pending) {
+      if (!markSuggestion) break;
+      const flatInfo = flattenTextWithPositions(tr.doc);
+      const loc = locateSuggestion(flatInfo.text, s);
+      if (!loc) continue;
+      if (s.kind === 'insert') {
+        const insertPos = loc.from < flatInfo.positions.length ? flatInfo.positions[loc.from] : tr.doc.content.size - 1;
+        tr.insertText(s.text, insertPos, insertPos);
+        tr.addMark(
+          insertPos,
+          insertPos + s.text.length,
+          markSuggestion.create({
+            suggestionId: s.id,
+            kind: 'insert',
+            author: s.author ?? APP_AUTHOR,
+            createdAt: s.createdAt,
+          }),
+        );
+        applied = true;
+      } else if (loc.to > loc.from && loc.to - 1 < flatInfo.positions.length) {
+        tr.addMark(
+          flatInfo.positions[loc.from],
+          flatInfo.positions[loc.to - 1] + 1,
+          markSuggestion.create({
+            suggestionId: s.id,
+            kind: 'delete',
+            author: s.author ?? APP_AUTHOR,
+            createdAt: s.createdAt,
+          }),
+        );
+        applied = true;
+      }
+    }
+    for (const c of comments) {
+      if (!markComment) break;
+      const flatInfo = flattenTextWithPositions(tr.doc);
+      const loc = locateCommentAnchor(flatInfo.text, c);
+      if (!loc || loc.to <= loc.from || loc.to - 1 >= flatInfo.positions.length) {
+        if (!loc) onNotify(`批注锚点未找到，仅保留批注卡片：「${c.quote.slice(0, 12)}」`);
+        continue;
+      }
+      tr.addMark(
+        flatInfo.positions[loc.from],
+        flatInfo.positions[loc.to - 1] + 1,
+        markComment.create({ commentId: c.id }),
+      );
+      applied = true;
+    }
+    if (applied) {
+      tr.setMeta('typdocTrackChanges', true);
+      tr.setMeta('preventUpdate', true);
+      tr.setMeta('addToHistory', false);
+      editor.view.dispatch(tr);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorInstance, doc.path]);
 
   useEffect(() => {
     trackChangesRef.current.enabled = mode === 'review';
@@ -335,9 +470,14 @@ export function EditorPage({
   }, [editorTick, preamble, doc.assetsDir, currentSource]);
 
   const doSave = useCallback(async () => {
+    const source = buildSavableSource();
+    if (source == null) {
+      setSaveStatus('未保存');
+      return;
+    }
     setSaveStatus('保存中…');
     try {
-      await onSave(currentSource(), sidecar());
+      await onSave(source, sidecar());
       setDirty(false);
       setSaveStatus('已保存');
       onNotify('已保存');
@@ -345,7 +485,7 @@ export function EditorPage({
       setSaveStatus('保存失败');
       onNotify(`保存失败：${String(e)}`);
     }
-  }, [currentSource, sidecar, onSave, onNotify]);
+  }, [buildSavableSource, sidecar, onSave, onNotify]);
 
   // 标题栏快速访问工具栏：保存 / 撤销 / 重做 / 查找 / 打印
   useEffect(() => {
@@ -357,7 +497,11 @@ export function EditorPage({
         case 'redo': editorRef.current?.chain().focus().redo().run(); break;
         case 'find': setFindMode('find'); setFindOpen(true); break;
         case 'print': setPrintOpen(true); break;
-        case 'saveas': void onSaveAs('typz', currentSource(), sidecar()); break;
+        case 'saveas': {
+          const src = buildSavableSource();
+          if (src != null) void onSaveAs('typz', src, sidecar());
+          break;
+        }
         case 'exportpdf': void onExportPdf(currentSource()); break;
         default: break;
       }
@@ -367,7 +511,7 @@ export function EditorPage({
     return () => {
       for (const kind of kinds) window.removeEventListener(`typdoc-quick-${kind}`, onQuick);
     };
-  }, [doSave, currentSource, sidecar, onSaveAs, onExportPdf]);
+  }, [doSave, buildSavableSource, currentSource, sidecar, onSaveAs, onExportPdf]);
 
   // 自动保存框架：按选项间隔触发
   useEffect(() => {
@@ -377,28 +521,6 @@ export function EditorPage({
     }, Math.max(10, settings.autoSaveIntervalSec) * 1000);
     return () => window.clearInterval(id);
   }, [settings.autoSave, settings.autoSaveIntervalSec, dirty, doSave]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && key === 's') {
-        e.preventDefault();
-        void doSave();
-      } else if ((e.ctrlKey || e.metaKey) && key === 'f') {
-        e.preventDefault();
-        setFindMode('find');
-        setFindOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && key === 'h') {
-        e.preventDefault();
-        if (mode !== 'view') {
-          setFindMode('replace');
-          setFindOpen(true);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () =>     window.removeEventListener('keydown', onKey);
-  }, [doSave, mode]);
 
   const jumpToText = useCallback((needle: string) => {
     const editor = editorRef.current;
@@ -553,41 +675,145 @@ export function EditorPage({
     if (!editor || mode === 'view') return;
     const { from, to } = editor.state.selection;
     if (from === to) {
-      onNotify('请先选中要批注的文字');
+      setSideTab('comments');
+      onNotify('请先用鼠标选中要批注的文字，再点「新建批注」');
       return;
     }
     const quote = editor.state.doc.textBetween(from, to, ' ');
-    const body = window.prompt('批注内容：', '');
-    if (body === null || body.trim() === '') return;
     const id = uid('c');
+    // Word 式：先给选中正文加高亮锚点，再在右侧批注卡片里直接输入内容
     editor.chain().focus().setMark('typdocComment', { commentId: id }).run();
-    setComments((prev) => [
-      ...prev,
-      { id, quote, body: body.trim(), createdAt: new Date().toISOString() },
-    ]);
+    setCommentDraft({ id, quote, body: '' });
     setSideTab('comments');
     setDirty(true);
-    onNotify('已添加批注（保存为 .typz 时写入 sidecar）');
+    setSaveStatus('未保存');
   }, [mode, onNotify]);
 
-  const deleteComment = useCallback((id: string) => {
-    const editor = editorRef.current;
-    if (editor) {
-      const tr = editor.state.tr;
-      editor.state.doc.descendants((node, pos) => {
-        if (!node.isText) return true;
-        for (const m of node.marks ?? []) {
-          if (m.type.name === 'typdocComment' && m.attrs?.commentId === id) {
-            tr.removeMark(pos, pos + node.nodeSize, m.type);
-          }
-        }
-        return true;
-      });
-      editor.view.dispatch(tr);
+  const saveCommentDraft = useCallback(() => {
+    const draft = commentDraft;
+    if (!draft) return;
+    const body = draft.body.trim();
+    if (!body) {
+      onNotify('批注内容不能为空；可点「取消」放弃这条批注');
+      return;
     }
-    setComments((prev) => prev.filter((c) => c.id !== id));
+    const now = new Date().toISOString();
+    setComments((prev) => [
+      ...prev,
+      { id: draft.id, quote: draft.quote, body, author: APP_AUTHOR, createdAt: now, updatedAt: now },
+    ]);
+    setCommentDraft(null);
     setDirty(true);
+    setSaveStatus('未保存');
+    onNotify(doc.format === 'typz' ? '已添加批注（随 .typz 的 state.json 保存）' : '已添加批注；纯 .typ 不保存批注，请另存 .typz');
+  }, [commentDraft, doc.format, onNotify]);
+
+  const clearCommentMark = useCallback((id: string) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const tr = editor.state.tr;
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isText) return true;
+      for (const m of node.marks ?? []) {
+        if (m.type.name === 'typdocComment' && m.attrs?.commentId === id) {
+          tr.removeMark(pos, pos + node.nodeSize, m.type);
+        }
+      }
+      return true;
+    });
+    tr.setMeta('preventUpdate', true);
+    editor.view.dispatch(tr);
   }, []);
+
+  const cancelCommentDraft = useCallback(() => {
+    if (commentDraft) clearCommentMark(commentDraft.id);
+    setCommentDraft(null);
+  }, [commentDraft, clearCommentMark]);
+
+  const deleteComment = useCallback(
+    (id: string) => {
+      clearCommentMark(id);
+      setComments((prev) => prev.filter((c) => c.id !== id));
+      if (commentDraft?.id === id) setCommentDraft(null);
+      setDirty(true);
+      setSaveStatus('未保存');
+
+  // 核心 Word 快捷键：编辑器聚焦/非输入法组合态生效，不拦截 Ctrl+C/V/X
+  useEffect(() => {
+    const isTextField = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      const inField = isTextField(e.target);
+      const editor = editorRef.current;
+      const stop = () => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      // 文件/查找类：全局生效（输入框内也生效）
+      if (key === 's') { stop(); void doSave(); return; }
+      if (key === 'f') { stop(); setFindMode('find'); setFindOpen(true); return; }
+      if (key === 'h') {
+        stop();
+        if (mode !== 'view') { setFindMode('replace'); setFindOpen(true); } else onNotify('查看模式只读，无法替换');
+        return;
+      }
+      if (key === 'p') { stop(); setPrintOpen(true); return; }
+      if (key === 'n') { stop(); onNewBlank(); return; }
+      if (key === 'o') { stop(); onOpen(); return; }
+      if (e.altKey) {
+        if (key === 'm') { stop(); addComment(); }
+        return;
+      }
+      if (key === 'e' && e.shiftKey) {
+        stop();
+        if (mode === 'view') { onNotify('查看模式只读，无法开启修订'); return; }
+        const next: EditMode = mode === 'review' ? 'edit' : 'review';
+        setMode(next);
+        if (next === 'review') {
+          setShowTrackBar(true);
+          setSideTab('review');
+        }
+        onNotify(next === 'review' ? '修订已开启（Ctrl+Shift+E 可关闭）' : '修订已关闭，回到编辑模式');
+        return;
+      }
+      if (inField || e.shiftKey || !editor) return;
+      switch (key) {
+        case 'z': stop(); editor.chain().focus().undo().run(); return;
+        case 'y': stop(); editor.chain().focus().redo().run(); return;
+        case 'b': stop(); if (mode !== 'view') editor.chain().focus().toggleBold().run(); return;
+        case 'i': stop(); if (mode !== 'view') editor.chain().focus().toggleItalic().run(); return;
+        case 'u': stop(); if (mode !== 'view') editor.chain().focus().toggleUnderline().run(); return;
+        case '1':
+        case '2':
+        case '3': {
+          stop();
+          if (mode === 'view') return;
+          const level = Number(key) as 1 | 2 | 3;
+          if (editor.isActive('heading', { level })) editor.chain().focus().setParagraph().run();
+          else editor.chain().focus().setHeading({ level }).run();
+          return;
+        }
+        default:
+          return;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [doSave, mode, onNewBlank, onOpen, addComment, onNotify]);
+
+      onNotify('已删除批注并清除正文高亮');
+    },
+    [clearCommentMark, commentDraft, onNotify],
+  );
 
   const locateComment = useCallback(
     (c: CommentItem) => {
@@ -610,43 +836,70 @@ export function EditorPage({
     [jumpToText],
   );
 
+  const pendingSuggestionCount = suggestions.filter((s) => s.status === 'pending').length;
+
+  const applySuggestionDecision = useCallback((editor: Editor, item: SuggestionItem, accept: boolean) => {
+    const ranges: { from: number; to: number }[] = [];
+    const markType = editor.schema.marks.typdocSuggestion;
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isText) return true;
+      for (const m of node.marks ?? []) {
+        if (m.type.name === 'typdocSuggestion' && m.attrs?.suggestionId === item.id) {
+          ranges.push({ from: pos, to: pos + node.nodeSize });
+        }
+      }
+      return true;
+    });
+    if (ranges.length === 0) return;
+    const tr = editor.state.tr;
+    // 接受插入=去标记；拒绝插入=删文本；接受删除=删文本；拒绝删除=去标记
+    const removeText = (item.kind === 'insert' && !accept) || (item.kind === 'delete' && accept);
+    if (removeText) {
+      for (let i = ranges.length - 1; i >= 0; i -= 1) {
+        tr.delete(ranges[i].from, ranges[i].to);
+      }
+    } else if (markType) {
+      for (const r of ranges) tr.removeMark(r.from, r.to, markType);
+    }
+    tr.setMeta('typdocTrackChanges', true);
+    editor.view.dispatch(tr);
+  }, []);
+
   const resolveSuggestion = useCallback(
     (id: string, accept: boolean) => {
       const editor = editorRef.current;
       const item = suggestions.find((s) => s.id === id);
       if (!editor || !item) return;
-      const tr = editor.state.tr;
-      const ranges: { from: number; to: number }[] = [];
-      const markType = editor.schema.marks.typdocSuggestion;
-      editor.state.doc.descendants((node, pos) => {
-        if (!node.isText) return true;
-        for (const m of node.marks ?? []) {
-          if (m.type.name === 'typdocSuggestion' && m.attrs?.suggestionId === id) {
-            ranges.push({ from: pos, to: pos + node.nodeSize });
-          }
-        }
-        return true;
-      });
-      // 接受插入=去标记；拒绝插入=删文本；接受删除=删文本；拒绝删除=去标记
-      const removeText = (item.kind === 'insert' && !accept) || (item.kind === 'delete' && accept);
-      if (removeText) {
-        for (let i = ranges.length - 1; i >= 0; i -= 1) {
-          tr.delete(ranges[i].from, ranges[i].to);
-        }
-      } else if (markType) {
-        for (const r of ranges) {
-          tr.removeMark(r.from, r.to, markType);
-        }
-      }
-      tr.setMeta('typdocTrackChanges', true);
-      editor.view.dispatch(tr);
+      applySuggestionDecision(editor, item, accept);
       setSuggestions((prev) =>
         prev.map((s) => (s.id === id ? { ...s, status: accept ? 'accepted' : 'rejected' } : s)),
       );
       setDirty(true);
-      onNotify(accept ? '已接受建议' : '已拒绝建议');
+      setSaveStatus('未保存');
+      setEditorTick((n) => n + 1);
+      onNotify(accept ? (item.kind === 'insert' ? '已接受插入修订，文本写入正文' : '已接受删除修订，文本已删除') : item.kind === 'insert' ? '已拒绝插入修订，文本已移除' : '已拒绝删除修订，原文已恢复');
     },
-    [suggestions, onNotify],
+    [suggestions, applySuggestionDecision, onNotify],
+  );
+
+  const resolveAllSuggestions = useCallback(
+    (accept: boolean) => {
+      const editor = editorRef.current;
+      const pending = suggestions.filter((s) => s.status === 'pending');
+      if (!editor || pending.length === 0) {
+        onNotify('没有未决修订');
+        return;
+      }
+      for (const item of pending) applySuggestionDecision(editor, item, accept);
+      setSuggestions((prev) =>
+        prev.map((s) => (s.status === 'pending' ? { ...s, status: accept ? 'accepted' : 'rejected' } : s)),
+      );
+      setDirty(true);
+      setSaveStatus('未保存');
+      setEditorTick((n) => n + 1);
+      onNotify(accept ? `已全部接受 ${pending.length} 处修订` : `已全部拒绝 ${pending.length} 处修订`);
+    },
+    [suggestions, applySuggestionDecision, onNotify],
   );
 
   return (
@@ -672,6 +925,8 @@ export function EditorPage({
         onToggleFullscreen={toggleFullscreen}
         onZoomChange={setZoom}
         onAddComment={addComment}
+        onAcceptAllSuggestions={() => resolveAllSuggestions(true)}
+        onRejectAllSuggestions={() => resolveAllSuggestions(false)}
         onInsertImage={async () => {
           if (mode === 'view') return;
           const asset = await bridge.pickImageAsset(doc.assetsDir);
@@ -707,22 +962,25 @@ export function EditorPage({
         onPrint={() => setPrintOpen(true)}
         onExportPdf={() => void onExportPdf(currentSource())}
         onSave={() => void doSave()}
-        onSaveAs={(format) => void onSaveAs(format, currentSource(), sidecar())}
+        onSaveAs={(format) => {
+          const src = buildSavableSource();
+          if (src != null) void onSaveAs(format, src, sidecar());
+        }}
         onBack={onBack}
         onOpenBackstage={onOpenBackstage}
         onNotify={onNotify}
       />
 
-      {mode === 'review' && (
-        <div className="track-changes-bar">
+      {mode === 'review' && showTrackBar && (
+        <div className="track-changes-bar" role="status" aria-label="修订状态">
           <span className="track-badge">修订已开启</span>
-          <span>
-            作者：{APP_AUTHOR} · 直接打字/删除即可记录修订（插入下划线、删除删除线）；
-            在右侧「审阅」栏逐条接受或拒绝。
+          <span className="track-text">
+            作者：{APP_AUTHOR} · 打字/删除自动记录修订（插入下划线、删除删除线）· 未决 {pendingSuggestionCount} 处；在右侧「审阅」逐条或全部处理
           </span>
-          {doc.format === 'typ' && (
-            <strong>纯 .typ 不保留未决修订，请「另存 .typz」</strong>
-          )}
+          {doc.format === 'typ' && <span className="track-warn">纯 .typ 不保留未决修订，请另存 .typz</span>}
+          <button type="button" className="track-bar-btn" onClick={() => resolveAllSuggestions(true)}>接受全部</button>
+          <button type="button" className="track-bar-btn" onClick={() => resolveAllSuggestions(false)}>拒绝全部</button>
+          <button type="button" className="track-close" title="关闭提示条（修订仍保持开启）" aria-label="关闭修订提示条" onClick={() => setShowTrackBar(false)}>✕</button>
         </div>
       )}
 
@@ -819,8 +1077,16 @@ export function EditorPage({
               setSideTab(null);
               setShowPreview(false);
             }}
+            width={sideWidth}
+            onWidthChange={setSideWidth}
             comments={comments}
+            commentDraft={commentDraft}
+            onCommentDraftChange={(body) => setCommentDraft((prev) => (prev ? { ...prev, body } : prev))}
+            onSaveComment={saveCommentDraft}
+            onCancelComment={cancelCommentDraft}
             suggestions={suggestions}
+            onAcceptAll={() => resolveAllSuggestions(true)}
+            onRejectAll={() => resolveAllSuggestions(false)}
             previewSvg={previewSvg}
             errors={compileErrors}
             warnings={compileWarnings}

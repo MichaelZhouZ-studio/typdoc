@@ -37,6 +37,8 @@ interface RibbonProps {
   onToggleFullscreen: () => void;
   onZoomChange: (zoom: number) => void;
   onAddComment: () => void;
+  onAcceptAllSuggestions: () => void;
+  onRejectAllSuggestions: () => void;
   onInsertImage: () => void;
   onInsertLink: () => void;
   onInsertTable: () => void;
@@ -65,18 +67,19 @@ const TABS: { key: RibbonTab; label: string }[] = [
   { key: 'help', label: '帮助' },
 ];
 
-const STYLES: { label: string; className: string; apply: (c: NonNullable<ReturnType<Editor['chain']>>) => void }[] = [
-  { label: '正文', className: 'style-body', apply: (c) => c.setParagraph().run() },
+const STYLES: { label: string; className: string; shortcut?: string; apply: (c: NonNullable<ReturnType<Editor['chain']>>) => void }[] = [
+  { label: '正文', className: 'style-body', shortcut: 'Ctrl+Shift+N', apply: (c) => c.setParagraph().run() },
   { label: '无间隔', className: 'style-no-spacing', apply: (c) => c.setParagraph().run() },
-  { label: '标题 1', className: 'style-h1', apply: (c) => c.setHeading({ level: 1 }).run() },
-  { label: '标题 2', className: 'style-h2', apply: (c) => c.setHeading({ level: 2 }).run() },
-  { label: '标题', className: 'style-title', apply: (c) => c.setHeading({ level: 1 }).run() },
+  { label: '标题 1', className: 'style-h1', shortcut: 'Ctrl+1', apply: (c) => c.setHeading({ level: 1 }).run() },
+  { label: '标题 2', className: 'style-h2', shortcut: 'Ctrl+2', apply: (c) => c.setHeading({ level: 2 }).run() },
+  { label: '标题 3', className: 'style-title', shortcut: 'Ctrl+3', apply: (c) => c.setHeading({ level: 3 }).run() },
   { label: '副标题', className: 'style-subtitle', apply: (c) => c.setHeading({ level: 2 }).run() },
 ];
 
 function WIconButton({
   icon,
   label,
+  title,
   active,
   disabled,
   onClick,
@@ -85,6 +88,7 @@ function WIconButton({
 }: {
   icon: WordIconName;
   label: string;
+  title?: string;
   active?: boolean;
   disabled?: boolean;
   onClick: () => void;
@@ -95,7 +99,7 @@ function WIconButton({
     <button
       type="button"
       className={`w-icon-btn${active ? ' active' : ''}${small ? ' small' : ''}`}
-      title={label}
+      title={title ?? label}
       aria-label={label}
       aria-pressed={active}
       disabled={disabled}
@@ -248,7 +252,7 @@ export function Ribbon(props: RibbonProps) {
           </button>
         ))}
         <span className="w-tab-spacer" />
-        <button type="button" className="w-tab-right-btn" onClick={props.onAddComment} disabled={readonly}>
+        <button type="button" className="w-tab-right-btn" onClick={props.onAddComment} disabled={readonly} title="新建批注 (Ctrl+Alt+M)">
           <WordIcon name="comment" size={15} /> 批注
         </button>
         <select
@@ -362,7 +366,7 @@ export function Ribbon(props: RibbonProps) {
                       type="button"
                       className={`w-style-card ${s.className}${selection.style === s.label ? ' active' : ''}`}
                       disabled={readonly}
-                      title={s.label}
+                      title={s.shortcut ? `${s.label} (${s.shortcut})` : s.label}
                       onClick={() => {
                         const c = chain();
                         if (c) s.apply(c);
@@ -394,9 +398,9 @@ export function Ribbon(props: RibbonProps) {
 
             <WGroup name="批注与模式">
               <div className="w-edit-stack">
-                <WIconButton icon="comment" label="新建批注" disabled={readonly} onClick={props.onAddComment} small />
-                <WIconButton icon="review" label="审阅（修订）" active={mode === 'review'} disabled={readonly} onClick={() => props.onModeChange('review')} small />
-                <WIconButton icon="eye" label="查看（只读）" active={mode === 'view'} onClick={() => props.onModeChange('view')} small />
+                <WIconButton icon="comment" label="新建批注" title="新建批注 (Ctrl+Alt+M)" disabled={readonly} onClick={props.onAddComment} small />
+                <WIconButton icon="review" label="审阅模式" title="审阅模式：可编辑并记录修订 (Ctrl+Shift+E)" active={mode === 'review'} disabled={readonly} onClick={() => props.onModeChange(mode === 'review' ? 'edit' : 'review')} small />
+                <WIconButton icon="eye" label="查看模式" title="查看模式（只读）" active={mode === 'view'} onClick={() => props.onModeChange(mode === 'view' ? 'edit' : 'view')} small />
               </div>
             </WGroup>
           </>
@@ -406,27 +410,27 @@ export function Ribbon(props: RibbonProps) {
           <>
             <WGroup name="表格">
               <div className="w-insert-row">
-                <WIconButton icon="table" label="插入表格" disabled={readonly} onClick={props.onInsertTable} small />
+                <WIconButton icon="table" label="插入表格" title="插入表格" disabled={readonly} onClick={props.onInsertTable} small />
               </div>
             </WGroup>
             <WGroup name="插图">
               <div className="w-insert-row">
-                <WIconButton icon="image" label="插入图片（复制到 assets/）" disabled={readonly} onClick={props.onInsertImage} small />
+                <WIconButton icon="image" label="插入图片" title="插入图片（复制到 assets/）" disabled={readonly} onClick={props.onInsertImage} small />
               </div>
             </WGroup>
             <WGroup name="链接">
               <div className="w-insert-row">
-                <WIconButton icon="link" label="插入链接" disabled={readonly} onClick={props.onInsertLink} small />
+                <WIconButton icon="link" label="插入链接" title="插入链接" disabled={readonly} onClick={props.onInsertLink} small />
               </div>
             </WGroup>
             {editor?.isActive('table') && (
               <WGroup name="表格布局（不做合并单元格）">
                 <div className="w-insert-row">
-                  <WIconButton icon="new" label="在下方插入行" disabled={readonly} onClick={() => chain()?.addRowAfter().run()} small />
-                  <WIconButton icon="close" label="删除当前行" disabled={readonly} onClick={() => chain()?.deleteRow().run()} small />
-                  <WIconButton icon="arrowRight" label="在右侧插入列" disabled={readonly} onClick={() => chain()?.addColumnAfter().run()} small />
-                  <WIconButton icon="clearFormatting" label="删除当前列" disabled={readonly} onClick={() => chain()?.deleteColumn().run()} small />
-                  <WIconButton icon="table" label="删除表格" disabled={readonly} onClick={() => chain()?.deleteTable().run()} small />
+                  <WIconButton icon="new" label="下方插入行" title="在下方插入行" disabled={readonly} onClick={() => chain()?.addRowAfter().run()} small />
+                  <WIconButton icon="close" label="删除当前行" title="删除当前行" disabled={readonly} onClick={() => chain()?.deleteRow().run()} small />
+                  <WIconButton icon="arrowRight" label="右侧插入列" title="在右侧插入列" disabled={readonly} onClick={() => chain()?.addColumnAfter().run()} small />
+                  <WIconButton icon="clearFormatting" label="删除当前列" title="删除当前列" disabled={readonly} onClick={() => chain()?.deleteColumn().run()} small />
+                  <WIconButton icon="table" label="删除表格" title="删除表格" disabled={readonly} onClick={() => chain()?.deleteTable().run()} small />
                 </div>
               </WGroup>
             )}
@@ -436,23 +440,35 @@ export function Ribbon(props: RibbonProps) {
         {tab === 'view' && (
           <WGroup name="显示">
             <div className="w-insert-row">
-              <WIconButton icon="readingMode" label="导航面板" active={props.showNav} onClick={props.onToggleNav} small />
-              <WIconButton icon="paragraphMarks" label="标尺" active={props.showRuler} onClick={props.onToggleRuler} small />
-              <WIconButton icon="eye" label="实时预览" active={props.showPreview} onClick={props.onTogglePreview} small />
-              <WIconButton icon="launcher" label="全屏" onClick={props.onToggleFullscreen} small />
+              <WIconButton icon="readingMode" label="导航面板" title="导航面板" active={props.showNav} onClick={props.onToggleNav} small />
+              <WIconButton icon="paragraphMarks" label="标尺" title="标尺" active={props.showRuler} onClick={props.onToggleRuler} small />
+              <WIconButton icon="eye" label="实时预览" title="实时预览" active={props.showPreview} onClick={props.onTogglePreview} small />
+              <WIconButton icon="launcher" label="全屏" title="全屏 / 专注模式" onClick={props.onToggleFullscreen} small />
             </div>
           </WGroup>
         )}
 
         {tab === 'review' && (
-          <WGroup name="修订与批注">
-            <div className="w-insert-row">
-              <WIconButton icon="comment" label="新建批注" disabled={readonly} onClick={props.onAddComment} small />
-              <WIconButton icon="review" label="修订模式：可正常编辑并记录改动" active={mode === 'review'} disabled={readonly} onClick={() => props.onModeChange('review')} small />
-              <WIconButton icon="eye" label="查看模式（只读）" active={mode === 'view'} onClick={() => props.onModeChange('view')} small />
-              <span className="w-placeholder-hint">在右侧「审阅」栏逐条接受或拒绝修订</span>
-            </div>
-          </WGroup>
+          <>
+            <WGroup name="批注">
+              <div className="w-insert-row">
+                <WIconButton icon="comment" label="新建批注" title="新建批注 (Ctrl+Alt+M)" disabled={readonly} onClick={props.onAddComment} small />
+              </div>
+            </WGroup>
+            <WGroup name="修订">
+              <div className="w-insert-row">
+                <WIconButton icon="review" label="修订开关" title="修订开关：审阅模式可编辑并记录改动 (Ctrl+Shift+E)" active={mode === 'review'} disabled={readonly} onClick={() => props.onModeChange(mode === 'review' ? 'edit' : 'review')} small />
+                <WIconButton icon="edit" label="编辑模式" title="编辑模式" active={mode === 'edit'} onClick={() => props.onModeChange('edit')} small />
+                <WIconButton icon="eye" label="查看模式" title="查看模式（只读）" active={mode === 'view'} onClick={() => props.onModeChange('view')} small />
+              </div>
+            </WGroup>
+            <WGroup name="修订处理">
+              <div className="w-insert-row">
+                <WIconButton icon="check" label="全部接受" title="全部接受修订" disabled={readonly} onClick={props.onAcceptAllSuggestions} small />
+                <WIconButton icon="close" label="全部拒绝" title="全部拒绝修订" disabled={readonly} onClick={props.onRejectAllSuggestions} small />
+              </div>
+            </WGroup>
+          </>
         )}
 
         {(['draw', 'design', 'layout', 'references', 'mailings', 'help'] as RibbonTab[]).includes(tab) && (

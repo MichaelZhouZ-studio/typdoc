@@ -22,6 +22,47 @@ export interface RevisionMeta {
   text: string;
   author: string;
   createdAt: string;
+  /** 连续输入/删除合并到同一处修订时：在该修订文本的字符偏移处拼接 text。 */
+  merged?: boolean;
+  mergeOffset?: number;
+}
+
+interface SuggestionRun {
+  id: string;
+  kind: string;
+  author: string;
+  from: number;
+  to: number;
+}
+
+/** 按扁平文本偏移收集修订标记连续段（同 id 且相邻的文本合并为一段）。 */
+function collectSuggestionRuns(doc: any): SuggestionRun[] {
+  const runs: SuggestionRun[] = [];
+  let offset = 0;
+  doc.descendants((node: any) => {
+    if (!node.isText || !node.text) return true;
+    const text: string = node.text;
+    const mark = (node.marks ?? []).find((m: any) => m.type?.name === 'typdocSuggestion');
+    if (mark) {
+      const attrs = mark.attrs ?? {};
+      const id = String(attrs.suggestionId ?? '');
+      const last = runs[runs.length - 1];
+      if (last && last.id === id && last.to === offset) {
+        last.to = offset + text.length;
+      } else {
+        runs.push({
+          id,
+          kind: String(attrs.kind ?? 'insert'),
+          author: String(attrs.author ?? ''),
+          from: offset,
+          to: offset + text.length,
+        });
+      }
+    }
+    offset += text.length;
+    return true;
+  });
+  return runs;
 }
 
 /** 非建模 Typst 内容：原样保留，不可编辑，保存时不丢失。 */
@@ -44,6 +85,40 @@ export const VerbatimBlock = Node.create({
   },
   renderHTML({ node, HTMLAttributes }) {
     return ['pre', mergeAttributes(HTMLAttributes, { class: 'verbatim-block' }), node.attrs.source];
+  },
+  addNodeView() {
+    return ({ node }: { node: { attrs: Record<string, unknown> } }) => {
+      const source = typeof node.attrs.source === 'string' ? node.attrs.source : '';
+      const lineCount = Math.max(1, source.split('\n').length);
+      const dom = document.createElement('div');
+      dom.className = 'verbatim-block';
+      dom.setAttribute('data-verbatim-block', 'true');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'verbatim-block-toggle';
+      toggle.contentEditable = 'false';
+      const pre = document.createElement('pre');
+      pre.className = 'verbatim-block-source';
+      pre.textContent = source;
+      pre.style.display = 'none';
+      let expanded = false;
+      const syncLabel = () => {
+        toggle.textContent = expanded
+          ? '高级源码块（点击折叠）'
+          : `高级源码块 · ${lineCount} 行（默认折叠，点击展开）`;
+        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      };
+      syncLabel();
+      toggle.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        expanded = !expanded;
+        pre.style.display = expanded ? 'block' : 'none';
+        syncLabel();
+      });
+      dom.append(toggle, pre);
+      return { dom };
+    };
   },
 });
 
@@ -168,12 +243,37 @@ export const TrackChanges = (state: TrackChangesState) =>
             const markType = newState.schema.marks.typdocSuggestion;
             if (!markType) return null;
 
-            const id = uid('rev');
             const createdAt = new Date().toISOString();
             const kind: 'insert' | 'delete' = insertedText ? 'insert' : 'delete';
             const content = insertedText || deletedText;
-            const attrs = { suggestionId: id, kind, author: state.author, createdAt };
             const tr = newState.tr.setMeta('typdocTrackChanges', true);
+            const runs = collectSuggestionRuns(newState.doc);
+
+            // 连续输入/删除合并为同一处修订：与相邻的同作者同类型修订共用 id，并记录字符偏移
+            let merged: { id: string; offset: number } | null = null;
+            if (insertedText) {
+              const adjacent = runs.find(
+                (r) =>
+                  r.kind === 'insert' &&
+                  r.author === state.author &&
+                  (r.to === diff.prefix || r.from === diff.prefix + insertedText.length),
+              );
+              if (adjacent) {
+                merged = { id: adjacent.id, offset: adjacent.to === diff.prefix ? adjacent.to - adjacent.from : 0 };
+              }
+            } else if (deletedText) {
+              const adjacent = runs.find(
+                (r) =>
+                  r.kind === 'delete' &&
+                  r.author === state.author &&
+                  r.from <= diff.prefix &&
+                  diff.prefix <= r.to,
+              );
+              if (adjacent) merged = { id: adjacent.id, offset: Math.max(0, diff.prefix - adjacent.from) };
+            }
+
+            const id = merged?.id ?? uid('rev');
+            const attrs = { suggestionId: id, kind, author: state.author, createdAt };
 
             if (insertedText && insertFrom != null && insertTo != null && insertTo > insertFrom) {
               tr.addMark(insertFrom, insertTo, markType.create(attrs));
@@ -181,7 +281,7 @@ export const TrackChanges = (state: TrackChangesState) =>
             if (deletedText && insertFrom != null) {
               // 删除的文字以删除线形式留在原位，等待接受或拒绝
               tr.insertText(deletedText, insertFrom, insertFrom);
-              tr.addMark(insertFrom, insertFrom + deletedText.length, markType.create({ ...attrs, kind: 'delete' }));
+              tr.addMark(insertFrom, insertFrom + deletedText.length, markType.create(attrs));
             }
             tr.setMeta('typdocRevision', {
               id,
@@ -189,6 +289,7 @@ export const TrackChanges = (state: TrackChangesState) =>
               text: content,
               author: state.author,
               createdAt,
+              ...(merged ? { merged: true, mergeOffset: merged.offset } : {}),
             } satisfies RevisionMeta);
             return tr;
           },

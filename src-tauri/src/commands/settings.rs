@@ -169,11 +169,30 @@ pub fn clear_recent_files(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_shortcuts() -> Vec<ShortcutItem> {
-    vec![
-        ShortcutItem { keys: "Ctrl + N".into(), action: "新建空白文档（规划）".into() },
-        ShortcutItem { keys: "Ctrl + O".into(), action: "打开文档（规划）".into() },
-        ShortcutItem { keys: "Ctrl + S".into(), action: "保存文档（规划）".into() },
-        ShortcutItem { keys: "Ctrl + ,".into(), action: "打开选项（规划）".into() },
-        ShortcutItem { keys: "Alt + F4".into(), action: "退出应用".into() },
-    ]
+    let items: &[(&str, &str)] = &[
+        ("Ctrl + N", "新建空白文档"),
+        ("Ctrl + O", "打开文档"),
+        ("Ctrl + S", "保存文档"),
+        ("Ctrl + P", "打印预览"),
+        ("Ctrl + Z", "撤销"),
+        ("Ctrl + Y / Ctrl + Shift + Z", "重做"),
+        ("Ctrl + B", "加粗"),
+        ("Ctrl + I", "斜体"),
+        ("Ctrl + U", "下划线"),
+        ("Ctrl + F", "查找"),
+        ("Ctrl + H", "替换"),
+        ("Ctrl + 1 / 2 / 3", "应用标题 1 / 2 / 3（再按一次恢复正文）"),
+        ("Ctrl + Alt + M", "新建批注（Word 同款为 Ctrl+Alt+M）"),
+        ("Ctrl + Shift + E", "修订开关（审阅模式）"),
+        ("Ctrl + C / V / X", "复制 / 粘贴 / 剪切（保留系统默认行为）"),
+        ("Ctrl + ,", "打开选项（规划）"),
+        ("Alt + F4", "退出应用"),
+    ];
+    items
+        .iter()
+        .map(|(keys, action)| ShortcutItem {
+            keys: (*keys).into(),
+            action: (*action).into(),
+        })
+        .collect()
 }

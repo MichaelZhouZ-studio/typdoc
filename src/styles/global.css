@@ -698,14 +698,39 @@ textarea:focus {
 .paper .ProseMirror .verbatim-block {
   display: block;
   margin: 0.5em 0;
-  padding: 6px 10px;
-  border-left: 3px solid #c88a2e;
+  border: 1px dashed #c88a2e;
+  border-radius: 3px;
   background: #fff9ec;
   color: #5a441c;
   font-family: Consolas, monospace;
-  font-size: 12px;
-  white-space: pre-wrap;
   text-indent: 0;
+  overflow: hidden;
+  user-select: text;
+}
+.paper .ProseMirror .verbatim-block-toggle {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fdf1d8;
+  color: #5a441c;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.paper .ProseMirror .verbatim-block-toggle:hover { background: #f9e6bf; }
+.paper .ProseMirror .verbatim-block-source {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #5a441c;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  background: transparent;
 }
 
 .paper .ProseMirror mark.typdoc-comment {
@@ -729,18 +754,50 @@ textarea:focus {
   background: rgba(197, 34, 31, 0.08);
 }
 
+/* 审阅提示：独立细条（位于 Ribbon 与画布之间，正常文档流，不覆盖任何按钮/画布），可关闭 */
 .track-changes-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 12px;
-  font-size: 12px;
+  gap: 8px;
+  height: 26px;
+  flex: 0 0 26px;
+  padding: 0 10px;
+  font-size: 11px;
   background: #eef4ff;
   border-bottom: 1px solid #c6dafc;
   color: #24476b;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
 }
+.track-changes-bar .track-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.track-changes-bar .track-close {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 2px;
+}
+.track-changes-bar .track-close:hover { background: rgba(0, 0, 0, 0.08); }
+.track-changes-bar .track-bar-btn {
+  flex: 0 0 auto;
+  border: 1px solid #b9cdf3;
+  background: var(--card);
+  color: #24476b;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.track-changes-bar .track-bar-btn:hover:not(:disabled) { background: #e1ecff; }
+.track-changes-bar .track-bar-btn:disabled { opacity: 0.45; }
+.track-changes-bar .track-warn { color: #9a4b00; font-weight: 600; flex: 0 0 auto; }
 
 .track-badge {
+  flex: 0 0 auto;
   background: #1a73e8;
   color: #fff;
   border-radius: 2px;
@@ -777,33 +834,100 @@ textarea:focus {
   flex: 1;
 }
 
-/* 右侧栏：批注 / 审阅 / 预览 */
+/* 右侧栏：批注 / 审阅 / 预览 / 版本历史。默认 280px，可拖拽调宽、可关闭；窄窗时允许收缩但不自动折叠。 */
 .side-panel {
-  width: 300px;
-  flex: 0 0 300px;
-  max-width: 40%;
+  position: relative;
+  flex: 0 1 auto;
+  width: var(--side-panel-width, 280px);
+  min-width: 200px;
+  max-width: min(560px, 46vw);
   min-height: 0;
   border-left: 1px solid var(--border);
   background: var(--card);
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  overflow: hidden;
 }
-
+.side-panel-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 5;
+  background: transparent;
+}
+.side-panel-resizer:hover, body.col-resizing .side-panel-resizer { background: var(--word-blue); opacity: 0.55; }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .side-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
-  padding: 7px 10px;
+  min-width: 0;
+  padding: 3px 6px 3px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--ribbon-bg);
   font-size: 12px;
-  font-weight: 600;
   flex-wrap: nowrap;
-  overflow-x: auto;
+  overflow: hidden;
 }
+.side-panel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.side-panel-tabs::-webkit-scrollbar { display: none; }
+.side-tab {
+  flex: 0 0 auto;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  padding: 6px 8px 5px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.side-tab:hover { background: var(--hover); }
+.side-tab.active { color: var(--word-blue); border-bottom-color: var(--word-blue); font-weight: 600; }
+.side-tab-count {
+  display: inline-block;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--word-blue);
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+}
+.side-close {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  padding: 0;
+}
+.side-close:hover { background: var(--hover); color: var(--fg); }
 
 .side-panel-body {
   flex: 1 1 0;
@@ -840,6 +964,73 @@ textarea:focus {
   justify-content: flex-end;
   margin-top: 6px;
 }
+
+/* Word 式批注卡片与修订卡片 */
+.comment-card { cursor: pointer; }
+.comment-card:hover { border-color: var(--border-strong); }
+.comment-card.comment-draft { cursor: default; border-color: var(--word-blue); background: var(--accent-soft); }
+.comment-card.comment-draft textarea { width: 100%; box-sizing: border-box; }
+.comment-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+.comment-meta strong { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.comment-avatar {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 50%;
+  background: var(--word-blue);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.comment-time { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
+.comment-quote {
+  font-size: 11px;
+  color: #6b4e00;
+  background: #fff6cc;
+  border-left: 2px solid #d8a400;
+  padding: 2px 6px;
+  margin-bottom: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comment-body { font-size: 12px; color: var(--fg); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.side-panel-hint { font-size: 11px; color: var(--muted); padding: 6px 2px; line-height: 1.6; }
+.review-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.review-count { font-size: 12px; color: var(--fg); font-weight: 600; white-space: nowrap; }
+.review-toolbar-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+.review-toolbar-actions .btn { white-space: nowrap; }
+.revision-kind {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.revision-kind.is-insert { background: rgba(26, 115, 232, 0.12); color: #1a73e8; }
+.revision-kind.is-delete { background: rgba(197, 34, 31, 0.12); color: #c5221f; }
+.revision-text { font-size: 12px; line-height: 1.55; padding: 3px 6px; border-radius: 2px; white-space: pre-wrap; word-break: break-word; }
+.revision-text.is-insert { color: #1a73e8; text-decoration: underline; background: rgba(26, 115, 232, 0.06); }
+.revision-text.is-delete { color: #c5221f; text-decoration: line-through; background: rgba(197, 34, 31, 0.06); }
 
 .preview-frame {
   width: 100%;

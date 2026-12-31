@@ -34,11 +34,20 @@ export interface RecentFile {
   format: 'typ' | 'typz';
 }
 
+export interface TextAnchorSpan {
+  before: string;
+  after: string;
+}
+
 export interface CommentItem {
   id: string;
   quote: string;
   body: string;
   createdAt: string;
+  author?: string;
+  updatedAt?: string;
+  /** 保存时的前后文锚点，重开 .typz 时据此恢复正文高亮。 */
+  anchor?: TextAnchorSpan;
 }
 
 export interface SuggestionItem {
@@ -47,6 +56,9 @@ export interface SuggestionItem {
   text: string;
   status: 'pending' | 'accepted' | 'rejected';
   createdAt: string;
+  author?: string;
+  /** 保存时的前后文锚点（未决修订重开时恢复下划线/删除线）。 */
+  anchor?: TextAnchorSpan;
 }
 
 export interface SidecarData {

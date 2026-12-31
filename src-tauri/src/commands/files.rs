@@ -118,23 +118,57 @@ fn collect_files(base: &Path, current: &Path, out: &mut Vec<(PathBuf, String)>) 
 }
 
 /// 从临时目录重新打包为 .typz，保留 typst.toml、main.typ、assets/ 与 sidecar 预留文件。
+/// 先写入同目录临时文件再原子替换，打包中途失败不会破坏原有 .typz。
 pub(crate) fn pack_typz(dir: &Path, target: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, &mut files)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
     }
-    let file = File::create(target).map_err(|e| format!("创建 .typz 失败: {e}"))?;
-    let mut zip = ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    for (abs, rel) in files {
-        zip.start_file(rel, options)
-            .map_err(|e| format!("写入 ZIP 条目失败: {e}"))?;
-        let mut src = File::open(&abs).map_err(|e| format!("读取待打包文件失败: {e}"))?;
-        std::io::copy(&mut src, &mut zip).map_err(|e| format!("打包文件失败: {e}"))?;
+    let tmp = target.with_extension("typz.tmp");
+    let result = (|| -> Result<(), String> {
+        let file = File::create(&tmp).map_err(|e| format!("创建 .typz 失败: {e}"))?;
+        let mut zip = ZipWriter::new(file);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (abs, rel) in &files {
+            zip.start_file(rel.as_str(), options)
+                .map_err(|e| format!("写入 ZIP 条目失败: {e}"))?;
+            let mut src = File::open(abs).map_err(|e| format!("读取待打包文件失败: {e}"))?;
+            std::io::copy(&mut src, &mut zip).map_err(|e| format!("打包文件失败: {e}"))?;
+        }
+        zip.finish().map_err(|e| format!("完成 ZIP 打包失败: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
-    zip.finish().map_err(|e| format!("完成 ZIP 打包失败: {e}"))?;
-    Ok(())
+    fs::rename(&tmp, target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换目标 .typz 失败: {e}")
+    })
+}
+
+fn write_text_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    }
+    let tmp = path.with_extension("typ.tmp");
+    fs::write(&tmp, content).map_err(|e| format!("写入临时文件失败: {e}"))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换目标文件失败: {e}")
+    })
+}
+
+/// 保存前编译校验：校验失败时返回错误，调用方必须保留原文件不动。
+fn ensure_saveable(source: &str, assets_dir: Option<PathBuf>) -> Result<(), String> {
+    crate::commands::typst_engine::validate_compile(source, assets_dir).map_err(|errors| {
+        format!(
+            "保存已取消：文档未通过 Typst 编译校验，原文件保持不变。{}",
+            errors.join("；")
+        )
+    })
 }
 
 fn open_document_at(
@@ -204,10 +238,9 @@ fn save_document_at(
     let format = detect_format(&path)?;
     let settings = read_settings(app)?;
     if format == "typ" {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-        }
-        fs::write(&path, &doc.content).map_err(|e| format!("保存 .typ 失败: {e}"))?;
+        // 先编译校验，失败绝不覆盖原文件
+        ensure_saveable(&doc.content, path.parent().map(|p| p.to_path_buf()))?;
+        write_text_atomic(&path, &doc.content)?;
     } else {
         let key = path.to_string_lossy().into_owned();
         let existing = state
@@ -234,13 +267,30 @@ fn save_document_at(
             }
         };
         ensure_typz_skeleton(&dest)?;
+        // 编译校验通过后才写入工作目录并重新打包（打包自身也是临时文件+原子替换）
+        ensure_saveable(&doc.content, Some(dest.clone()))?;
         fs::write(dest.join("main.typ"), &doc.content)
             .map_err(|e| format!("写入 main.typ 失败: {e}"))?;
-        if let Some(value) = &doc.sidecar {
-            let text = serde_json::to_string_pretty(value)
-                .map_err(|e| format!("序列化 sidecar 失败: {e}"))?;
-            fs::write(dest.join("state.json"), text)
-                .map_err(|e| format!("写入 state.json 失败: {e}"))?;
+        // 读回校验：确认 main.typ 与待保存内容完全一致
+        let read_back = fs::read_to_string(dest.join("main.typ"))
+            .map_err(|e| format!("保存后读回 main.typ 失败: {e}"))?;
+        if read_back != doc.content {
+            return Err("保存已取消：写回内容与编辑器内容不一致（原文件保持不变）".into());
+        }
+        match &doc.sidecar {
+            Some(value) => {
+                let text = serde_json::to_string_pretty(value)
+                    .map_err(|e| format!("序列化 sidecar 失败: {e}"))?;
+                fs::write(dest.join("state.json"), text)
+                    .map_err(|e| format!("写入 state.json 失败: {e}"))?;
+            }
+            None => {
+                // sidecar 为空时必须清掉旧的 state.json，否则重开会把已删除的批注/修订带回来
+                let state_path = dest.join("state.json");
+                if state_path.exists() {
+                    let _ = fs::remove_file(state_path);
+                }
+            }
         }
         pack_typz(&dest, &path)?;
     }

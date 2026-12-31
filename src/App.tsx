@@ -247,6 +247,12 @@ export default function App() {
       if (activeDoc.format === 'typ' && sidecar && (sidecar.comments.length > 0 || sidecar.suggestions.some((s) => s.status === 'pending'))) {
         notify('批注/未决建议无法写入纯 .typ，请使用「另存 .typz」');
       }
+      // 保存前保留上一版快照（明文备份）；保存失败时原文件与旧快照都仍在
+      if (!activeDoc.isDraft && activeDoc.content !== content) {
+        await bridge
+          .createSnapshot(snapshotKey(activeDoc), activeDoc.content, activeDoc.sidecar ?? null, activeDoc.assetsDir)
+          .catch(() => {});
+      }
       const saved = await bridge.saveDocument({ ...activeDoc, content, sidecar });
       setActiveDoc(saved);
       await refreshRecent();
@@ -506,6 +512,8 @@ export default function App() {
                 onSaveAs={handleSaveAs}
                 onExportPdf={handleExportPdf}
                 onBack={() => void handleBack()}
+                onNewBlank={() => void handleNewBlank()}
+                onOpen={() => void handlePickFile()}
                 onNotify={notify}
                 onOpenBackstage={openBackstage}
                 onStats={setDocStats}

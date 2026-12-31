@@ -163,6 +163,18 @@ fn compile_document(source: String, assets_dir: Option<PathBuf>) -> CompileOutpu
     }
 }
 
+/// 保存前校验：源码必须能被真实 Typst 编译器接受；否则返回错误列表，调用方不得覆盖原文件。
+pub(crate) fn validate_compile(source: &str, assets_dir: Option<PathBuf>) -> Result<(), Vec<String>> {
+    let out = compile_document(source.to_string(), assets_dir);
+    if out.doc.is_some() && out.errors.is_empty() {
+        Ok(())
+    } else if out.errors.is_empty() {
+        Err(vec!["Typst 未生成页面输出".to_string()])
+    } else {
+        Err(out.errors)
+    }
+}
+
 /// 以 Typst 实际能加载到的字体族为准，供字体下拉、设置校验与默认值回退使用。
 pub(crate) fn installed_font_families() -> Vec<String> {
     let fonts = cached_fonts();
@@ -380,6 +392,17 @@ mod tests {
         assert!(svg.contains("<svg"), "未生成 SVG");
         assert!(svg.contains("<image"), "图片未在预览中可见");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_validation_rejects_unclosed_delimiter_and_accepts_default() {
+        let good = crate::commands::settings::default_typst_source("校验测试", &Settings::default());
+        assert!(validate_compile(&good, None).is_ok(), "默认文档应通过保存前编译校验");
+        // v0.1.1 保存丢包场景：多行 #set text( 未闭合必须被拒绝，调用方不得覆盖原文件
+        let broken = format!("{}\n= 标题\n", good.lines().take(4).collect::<Vec<_>>().join("\n"));
+        let errs = validate_compile(&broken, None).expect_err("未闭合的 #set text( 必须校验失败");
+        assert!(!errs.is_empty());
+        assert!(errs.join(" ").contains("unclosed") || errs.join(" ").contains("expected"), "错误信息应指出未闭合: {:?}", errs);
     }
 
     #[test]
