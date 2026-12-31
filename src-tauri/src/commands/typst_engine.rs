@@ -228,6 +228,73 @@ pub fn compile_preview(
     }
 }
 
+/// 阶段 B 原型：单次编译最多渲染的页数（覆盖可见区域，避免大文档一次生成过多 SVG）。
+const MAX_RENDER_PAGES: usize = 12;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRender {
+    pub index: usize,
+    pub svg: String,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompilePagesResult {
+    pub ok: bool,
+    pub pages: Vec<PageRender>,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub page_count: usize,
+    pub elapsed_ms: u64,
+    pub truncated: bool,
+}
+
+/// 真实 Typst 逐页渲染：返回每页 SVG 与真实页面几何（pt），供画布「真实渲染校准底图」与页面缩略图使用。
+#[tauri::command]
+pub fn compile_pages(
+    source: String,
+    assets_dir: Option<String>,
+) -> Result<CompilePagesResult, String> {
+    let started = std::time::Instant::now();
+    let result = compile_document(source, dir_from_option(assets_dir));
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match result.doc {
+        Some(document) => {
+            let page_count = document.pages.len();
+            let mut pages = Vec::with_capacity(page_count.min(MAX_RENDER_PAGES));
+            for (index, page) in document.pages.iter().take(MAX_RENDER_PAGES).enumerate() {
+                pages.push(PageRender {
+                    index,
+                    svg: typst_svg::svg(page),
+                    width_pt: page.frame.width().to_pt(),
+                    height_pt: page.frame.height().to_pt(),
+                });
+            }
+            Ok(CompilePagesResult {
+                ok: true,
+                truncated: page_count > pages.len(),
+                pages,
+                errors: result.errors,
+                warnings: result.warnings,
+                page_count,
+                elapsed_ms,
+            })
+        }
+        None => Ok(CompilePagesResult {
+            ok: false,
+            pages: Vec::new(),
+            errors: result.errors,
+            warnings: result.warnings,
+            page_count: 0,
+            elapsed_ms,
+            truncated: false,
+        }),
+    }
+}
+
 fn source_result_bytes(result: SourceResult<Vec<u8>>) -> Result<Vec<u8>, String> {
     match result {
         Ok(bytes) => Ok(bytes),
@@ -395,6 +462,62 @@ mod tests {
     }
 
     #[test]
+    fn v015_feature_nodes_compile_with_real_typst() {
+        use base64::Engine;
+        // 功能点亮（公式/脚注/引用/目录/分页/题注/参考文献/设计预设/布局）必须能通过真实 Typst 编译
+        let dir = std::env::temp_dir().join(format!("typdoc-v015-features-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPjPAAACAwEAKOj8bQAAAABJRU5ErkJggg==")
+            .unwrap();
+        std::fs::write(dir.join("assets/a.png"), png).unwrap();
+
+        // 与 typstModel 序列化一致：含公式时把 Cambria Math 追加进正文 font 链（Typst 数学字体取自 text.font）
+        let base = crate::commands::settings::default_typst_source("功能点亮", &Settings::default())
+            .replace("font: (", "font: (\"Cambria Math\", ");
+        let families = installed_font_families();
+        // 与 typstModel 序列化一致：含公式时把内嵌数学字体追加进正文 font 链（Typst 数学字体取自 text.font）
+        let base = crate::commands::settings::default_typst_source("功能点亮", &Settings::default())
+            .replace("font: (", "font: (\"New Computer Modern Math\", ");
+        let body = concat!(
+            "#set heading(numbering: \"1.\")\n",
+            "#show heading: set text(fill: rgb(\"#0f5f52\"))\n",
+            "#show link: set text(fill: rgb(\"#0d7a68\"))\n\n",
+            "= 第一章 <h-1>\n\n",
+            "行内公式：$x^2 + y^2 = r^2$，脚注#footnote[脚注内容 \\*重点\\*]，引用 @h-1，链接#link(\"https://example.com\")[示例]。\n\n",
+            "#outline()\n\n",
+            "#figure(image(\"assets/a.png\", width: 60%), caption: [图 1 架构 \\*说明\\*])\n\n",
+            "#pagebreak()\n\n",
+            "= 参考文献\n\n",
+            "1. 作者甲. 文献一. 2024.\n\n",
+            "2. 作者乙. 文献二. 2025.\n",
+        );
+        let source = format!("{base}\n{body}");
+        assert!(
+            validate_compile(&source, Some(dir.clone())).is_ok(),
+            "功能节点组合编译失败: {:?}",
+            validate_compile(&source, Some(dir.clone())).err()
+        );
+
+        // 布局映射：B5 + 横向 + 两栏 + 页边距 + 首行缩进 0 + 段距 0.8em
+        let layout = concat!(
+            "#import \"@preview/pointless-size:0.1.3\": zh, zihao\n",
+            "#set document(title: \"布局\")\n",
+            "#set page(paper: \"iso-b5\", flipped: true, columns: 2, margin: (x: 1.8cm, y: 2.2cm))\n",
+            "#set text(font: (\"DengXian\", \"SimSun\"), lang: \"zh\", region: \"CN\", size: zh(5),)\n",
+            "#set par(justify: true, first-line-indent: (amount: 0em, all: true), spacing: 0.8em)\n\n",
+            "= 横版分栏\n\n左栏内容。\n\n右栏内容。\n",
+        );
+        assert!(
+            validate_compile(layout, None).is_ok(),
+            "布局映射（B5 横向两栏）编译失败: {:?}",
+            validate_compile(layout, None).err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn save_validation_rejects_unclosed_delimiter_and_accepts_default() {
         let good = crate::commands::settings::default_typst_source("校验测试", &Settings::default());
         assert!(validate_compile(&good, None).is_ok(), "默认文档应通过保存前编译校验");
@@ -444,6 +567,33 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "以下转义在 Typst 中不合法: {failures:#?}");
+    }
+
+    #[test]
+    fn compile_pages_returns_real_page_geometry() {
+        let base = crate::commands::settings::default_typst_source("渲染校准", &Settings::default());
+        let single = compile_pages(base.clone(), None).expect("compile_pages 不应返回 Err");
+        assert!(single.ok, "默认文档应编译成功: {:?}", single.errors);
+        assert_eq!(single.pages.len(), 1, "默认文档应渲染 1 页");
+        let page = &single.pages[0];
+        assert!((page.width_pt - 595.28).abs() < 1.5, "A4 宽应约 595pt，实际 {}", page.width_pt);
+        assert!((page.height_pt - 841.89).abs() < 1.5, "A4 高应约 842pt，实际 {}", page.height_pt);
+        assert!(page.svg.contains("<svg"), "每页应输出 SVG");
+
+        // 多页文档：返回多页且每页几何一致；超过上限时截断但页数正确
+        let long = format!("{base}\n\n= 多页测试\n\n{}", "这是用于分页的正文段落。\n\n".repeat(120));
+        let multi = compile_pages(long, None).expect("多页 compile_pages 不应返回 Err");
+        assert!(multi.ok, "多页文档应编译成功: {:?}", multi.errors);
+        assert!(multi.page_count >= 2, "长文档应产生多页，实际 {}", multi.page_count);
+        assert_eq!(multi.pages.len(), multi.page_count.min(MAX_RENDER_PAGES));
+        assert_eq!(multi.truncated, multi.page_count > MAX_RENDER_PAGES);
+        assert!(multi.pages.iter().all(|p| p.svg.contains("<svg")), "多页每页都应有 SVG");
+
+        // 未闭合源码：返回 ok=false 且不返回页面（前端保留上次成功渲染）
+        let bad = compile_pages("#set text(\n".to_string(), None).expect("失败也应 Ok 结构");
+        assert!(!bad.ok);
+        assert!(bad.pages.is_empty());
+        assert!(!bad.errors.is_empty(), "应返回真实诊断");
     }
 
     #[test]

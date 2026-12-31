@@ -1,5 +1,6 @@
 import { buildDefaultTypstSource, DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from './defaults';
 import type {
+  CompilePagesResult,
   CompileResult,
   DocumentFile,
   ImageAsset,
@@ -180,6 +181,16 @@ export function createMockAdapter(): TypDocBridge {
 
     async pickSavePath(): Promise<string | null> {
       return null;
+    },
+
+    async saveImageData(_assetsDir: string, dataBase64: string, extension: string): Promise<ImageAsset> {
+      const rel = `assets/pasted.${extension}`;
+      return { relPath: rel, dataUrl: dataBase64 };
+    },
+
+    async compilePages(): Promise<CompilePagesResult> {
+      // 浏览器 mock 无 Rust 编译器：不提供真实分页，画布回退到 CSS 几何。
+      return { ok: true, pages: [], errors: [], warnings: [], pageCount: 1, elapsedMs: 0, truncated: false };
     },
 
     async compilePreview(): Promise<CompileResult> {

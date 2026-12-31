@@ -85,6 +85,12 @@ pub(crate) fn default_typst_source(title: &str, settings: &Settings) -> String {
     } else {
         format!("{arg:.1}")
     };
+    // 应用设置里的 a4/b5/letter → Typst 合法 paper 名
+    let paper = match settings.paper.as_str() {
+        "b5" => "iso-b5",
+        "letter" => "us-letter",
+        other => other,
+    };
     format!(
         "#import \"@preview/pointless-size:0.1.3\": zh, zihao\n\
          #set document(title: \"{}\")\n\
@@ -100,7 +106,7 @@ pub(crate) fn default_typst_source(title: &str, settings: &Settings) -> String {
          \n\
          在这里开始输入正文。\n",
         escape(title),
-        settings.paper,
+        paper,
         settings.margin_x,
         settings.margin_y,
         font_line,

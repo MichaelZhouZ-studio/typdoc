@@ -1,6 +1,6 @@
 import type { Settings } from './types';
 
-export const APP_VERSION = '0.1.4';
+export const APP_VERSION = '0.1.5';
 export const APP_AUTHOR = 'Zhou Michael';
 export const LICENSE_NAME = 'BSL 1.1 + 保留署名条款';
 export const SETTINGS_STORAGE_KEY = 'typdoc.settings.v1';
@@ -76,7 +76,7 @@ export function buildDefaultTypstSource(title: string, settings: Settings): stri
   return [
     '#import "@preview/pointless-size:0.1.3": zh, zihao',
     `#set document(title: "${safeTitle}")`,
-    `#set page(paper: "${settings.paper}", margin: (x: ${settings.marginX}cm, y: ${settings.marginY}cm))`,
+    `#set page(paper: "${settings.paper === 'b5' ? 'iso-b5' : settings.paper === 'letter' ? 'us-letter' : settings.paper}", margin: (x: ${settings.marginX}cm, y: ${settings.marginY}cm))`,
     '#set text(',
     `  font: (${fontTuple}),`,
     '  lang: "zh",',

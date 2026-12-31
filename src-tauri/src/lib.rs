@@ -28,6 +28,18 @@ pub(crate) fn startup_file_from_args<I: IntoIterator<Item = String>>(args: I) ->
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 单实例必须最先注册：应用已运行时双击 .typz/.typ 不再启动第二实例，
+        // 由回调把新实例的参数转发给已有窗口并聚焦。
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let payload: Option<String> =
+                startup_file_from_args(args).map(|p| p.to_string_lossy().into_owned());
+            let _ = app.emit("typdoc-open-file-request", payload);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
@@ -65,6 +77,7 @@ pub fn run() {
             commands::files::save_document_as,
             commands::files::pick_save_path,
             commands::files::pick_image_asset,
+            commands::files::save_image_data,
             commands::files::read_image_asset,
             commands::drafts::delete_draft,
             commands::drafts::list_recoverable_drafts,
@@ -79,6 +92,7 @@ pub fn run() {
             commands::snapshots::restore_snapshot,
             commands::snapshots::cleanup_snapshots,
             commands::typst_engine::compile_preview,
+            commands::typst_engine::compile_pages,
             commands::typst_engine::export_pdf,
             commands::typst_engine::export_svg_preview,
             commands::typst_engine::prepare_print_pdf,

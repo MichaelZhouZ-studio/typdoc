@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  CompilePagesResult,
   CompileResult,
   DocumentFile,
   DraftInfo,
@@ -29,11 +30,15 @@ export function createTauriAdapter(): TypDocBridge {
       invoke<string | null>('pick_save_path', { defaultName, extension }),
     compilePreview: (source, assetsDir = null) =>
       invoke<CompileResult>('compile_preview', { source, assetsDir }),
+    compilePages: (source, assetsDir = null) =>
+      invoke<CompilePagesResult>('compile_pages', { source, assetsDir }),
     exportPdf: (source, targetPath, assetsDir = null) =>
       invoke<{ path: string; bytes: number }>('export_pdf', { source, targetPath, assetsDir }),
     exportSvgPreview: (source, targetPath, assetsDir = null) =>
       invoke<string>('export_svg_preview', { source, targetPath, assetsDir }),
     openInShell: (path) => invoke<void>('open_in_shell', { path }),
+    saveImageData: (assetsDir, dataBase64, extension) =>
+      invoke<ImageAsset>('save_image_data', { assetsDir, dataBase64, extension }),
     pickImageAsset: (assetsDir = null) =>
       invoke<ImageAsset | null>('pick_image_asset', { assetsDir }),
     readImageAsset: (assetsDir, relPath) =>

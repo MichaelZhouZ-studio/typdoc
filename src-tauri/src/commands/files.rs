@@ -465,6 +465,48 @@ pub fn pick_image_asset(
     }))
 }
 
+/// 粘贴图片（v0.1.5）：把剪贴板里的 base64 图片写入 assets/ 并返回相对路径与 data URL。
+#[tauri::command]
+pub fn save_image_data(
+    assets_dir: String,
+    data_base64: String,
+    extension: String,
+) -> Result<ImageAsset, String> {
+    use base64::Engine;
+    let ext = extension.trim_start_matches('.').to_ascii_lowercase();
+    let ext = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => ext,
+        _ => return Err(format!("不支持的图片格式: {extension}")),
+    };
+    let raw = data_base64.split(',').last().unwrap_or(&data_base64).trim();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw)
+        .map_err(|e| format!("图片数据解码失败: {e}"))?;
+    if bytes.is_empty() {
+        return Err("粘贴的图片内容为空".into());
+    }
+    let root = PathBuf::from(&assets_dir);
+    let assets = root.join("assets");
+    fs::create_dir_all(&assets).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d%H%M%S%3f");
+    let target = assets.join(format!("pasted_{stamp}.{ext}"));
+    fs::write(&target, &bytes).map_err(|e| format!("写入粘贴图片失败: {e}"))?;
+    let rel = format!("assets/{}", target.file_name().unwrap().to_string_lossy());
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(ImageAsset {
+        rel_path: rel,
+        data_url: format!("data:{mime};base64,{encoded}"),
+    })
+}
+
 /// 重开文档后按 relPath 从 assets/ 读取图片并还原为 data URL，供画布 image 节点显示。
 #[tauri::command]
 pub fn read_image_asset(
@@ -511,6 +553,29 @@ pub fn read_image_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_image_data_writes_asset_and_rejects_bad_extension() {
+        let dir = std::env::temp_dir().join(format!("typdoc-paste-image-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPjPAAACAwEAKOj8bQAAAABJRU5ErkJggg==";
+        let asset = save_image_data(
+            dir.to_string_lossy().into_owned(),
+            format!("data:image/png;base64,{b64}"),
+            "png".into(),
+        )
+        .unwrap();
+        assert!(asset.rel_path.starts_with("assets/pasted_"), "粘贴图片应存入 assets/: {}", asset.rel_path);
+        assert!(asset.rel_path.ends_with(".png"));
+        assert!(dir.join(&asset.rel_path).is_file(), "粘贴图片文件应实际写入");
+        assert!(asset.data_url.starts_with("data:image/png;base64,"));
+        assert!(
+            save_image_data(dir.to_string_lossy().into_owned(), b64.into(), "exe".into()).is_err(),
+            "非图片扩展名必须拒绝"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn typz_roundtrip_keeps_main_typ_toml_assets_and_sidecar() {

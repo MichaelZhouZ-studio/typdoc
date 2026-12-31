@@ -132,6 +132,26 @@ export interface CompileResult {
   pageCount: number;
 }
 
+export interface PageRender {
+  index: number;
+  /** 单页真实 Typst SVG（不带外边距） */
+  svg: string;
+  widthPt: number;
+  heightPt: number;
+}
+
+/** 阶段 B：真实 Typst 逐页渲染结果（compile_pages）。 */
+export interface CompilePagesResult {
+  ok: boolean;
+  pages: PageRender[];
+  errors: string[];
+  warnings: string[];
+  pageCount: number;
+  elapsedMs: number;
+  /** 页数超过渲染上限时为 true（只渲染前 N 页）。 */
+  truncated: boolean;
+}
+
 export interface ImageAsset {
   relPath: string;
   dataUrl: string;
@@ -155,10 +175,14 @@ export interface TypDocBridge {
   pickDocument(): Promise<DocumentFile | null>;
   pickSavePath(defaultName: string, extension: string): Promise<string | null>;
   compilePreview(source: string, assetsDir?: string | null): Promise<CompileResult>;
+  /** 阶段 B：逐页真实渲染（页面几何 + 单页 SVG）。 */
+  compilePages(source: string, assetsDir?: string | null): Promise<CompilePagesResult>;
   exportPdf(source: string, targetPath: string, assetsDir?: string | null): Promise<{ path: string; bytes: number }>;
   exportSvgPreview(source: string, targetPath: string, assetsDir?: string | null): Promise<string>;
   openInShell(path: string): Promise<void>;
   pickImageAsset(assetsDir?: string | null): Promise<ImageAsset | null>;
+  /** 粘贴图片：把 base64 data URL 写入 assets/ 并返回 relPath。 */
+  saveImageData(assetsDir: string, dataBase64: string, extension: string): Promise<ImageAsset>;
   /** 重开文档后按 relPath 还原图片 data URL；找不到时返回 null。 */
   readImageAsset(assetsDir: string | null, relPath: string): Promise<ImageAsset | null>;
   /** 另存为 / 将暂存草稿转为正式文件；规范目标后缀为 .typz 或 .typ。 */
