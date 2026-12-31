@@ -2,6 +2,22 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.3 (2026-12-31)
+
+参考成熟项目收敛序列化/反解析与状态恢复，新增构建磁盘守卫；回归保留 v0.1.2 全部修复。基线 `v0.1.2`（`8e1b221`）。
+
+### Added
+- **`docs/architecture-borrowing.md`**：对照 `ortic/typst-wysiwyg`（`serialize.ts`/`typimport.ts`）、`flatflax/typst-editor`、`Explosion-Scratch/typst-wysiwyg` 的写法摘要、TypDoc 差距、本轮吸收项与暂不重构项；`NOTICE.md` 登记参考来源与许可证核对结果。
+- **状态双路径恢复**：保存 `.typz` 时 `state.json` 附带 `model`（TipTap JSON 快照）；重开时 `restoreModelFromSidecar()` 优先用 `model` 精确恢复正文，`main.typ` 仅提供 preamble 与兜底；外部 `.typ` 或旧 `.typz` 继续走 `parseTypstToModel` best-effort 解析。`SidecarData` 新增 `model?: unknown`。
+- **构建磁盘守卫** `scripts/build-guard.mjs`：`npm run build` 前（`prebuild`）自动清理 `C:\typdoc-target\release\build\typdoc` 过期哈希目录（默认仅保留最新一份），并检查目标盘可用空间，低于 `TYPDOC_MIN_FREE_MB`（默认 1500MB）直接报错中止构建；支持 `TYPDOC_SKIP_GUARD=1` / `TYPDOC_KEEP_BUILD_DIRS`。
+- **测试**：`verify-core.mjs` 扩至 21/21（新增全量转义往返、行首 `1.`、函数形式标记、字符串字面量转义、多行/嵌套/字符串内括号/块注释平衡扫描、边界文档连续两次保存稳定、未知节点降级不抛错、双路径恢复、构建守卫静态约束）；`cargo test` 11/11（新增逐字符 + 组合转义文本真实 Typst 编译校验）。
+
+### Changed
+- **全量转义**：`escapeTypstText` 改为转义 `\ # $ * _ < > @ ~ [ ] = + - /` 与反引号，并处理行首 `1.`；`escapeTypstString`/`unescapeTypstString` 支持 `\n`/`\t`/`\"`/`\\` 往返。
+- **函数形式内联标记**：加粗/斜体序列化为 `#strong[…]` / `#emph[…]`（词中部分加粗不再因 `*…*` 被当字面量而丢标记）；反解析兼容函数形式与旧版 `*…*` / `_…_`。
+- **序列化绝不抛错**：`serializeModelToTypst` 对每个块 `try/catch`，未知节点降级为转义文本，异常节点不中断整篇保存；`scanBalancedBlock` 跳过整行 `//` 与 `/* … */` 块注释。
+- 版本号统一为 `0.1.3`（`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`APP_VERSION`、安装包文件名）。
+
 ## 0.1.2 (2026-12-31)
 
 修复轮：解决 `.typz` 保存后重开变成空白 / `unclosed delimiter`、画布露出文档级源码、Ribbon 按钮重叠，并重做 Word 式审阅/批注与核心快捷键。基线 `v0.1.1`（`24d2f7e`），不覆盖旧标签。

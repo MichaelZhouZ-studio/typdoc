@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.1.2（修复 .typz 保存丢包与 unclosed delimiter、画布去除文档级源码、Ribbon 重叠、Word 式审阅/批注、核心快捷键）**。
+界面不向普通用户暴露源码。**当前版本：v0.1.3（参考成熟项目收敛序列化/反解析与双路径恢复、全量转义、构建磁盘守卫）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,17 @@
 
 ---
 
-## 1. v0.1.2 修复轮范围（当前）
+## 1. v0.1.3 范围（当前）
+
+先读参考实现再收敛（对照见 [`docs/architecture-borrowing.md`](docs/architecture-borrowing.md)），回归保留 v0.1.2 全部修复。基线 `v0.1.2`。
+
+- **序列化收敛**：`escapeTypstText` 全量转义 `\ # $ * _ < > @ ~ [ ] = + - /` 及反引号，并处理行首 `1.`；字符串字面量转义换行/制表符/引号/反斜杠；加粗/斜体改为 `#strong[…]`/`#emph[…]` 函数形式（词中标记安全），解析兼容旧 `*…*`/`_…_`；`serializeModelToTypst` 逐块 `try/catch`，未知节点降级为转义文本，绝不因单节点异常中断保存；`scanBalancedBlock` 跳过 `//` 与 `/* */` 注释。
+- **双路径恢复**：`.typz` 保存时 `state.json` 附带 `model` 快照，`restoreModelFromSidecar()` 优先精确恢复正文（`main.typ` 仅提供 preamble 与兜底）；外部 `.typ` 或旧 `.typz` 走 `parseTypstToModel` best-effort 解析。
+- **编译错误处理保持**：`errors`/`warnings` 分离，有 error 不显示成功、保留上次成功预览，不阻塞编辑与保存；保存链路仍为前端括号校验 → Rust 编译校验 → 临时文件原子替换 + 写后读回比对。
+- **构建磁盘纪律**：`prebuild` 自动运行 `scripts/build-guard.mjs`（清理过期 `release/build/typdoc/<hash>` 仅留最新、检查可用空间低于阈值报错中止）；不再用 `node_modules` 目录联接（会导致 Tauri CLI 原生模块解析失败）。
+- **测试**：`verify-core.mjs` 21/21、`cargo test` 11/11。
+
+## 1.1 v0.1.2 修复轮范围
 
 基线 `v0.1.1`（commit `24d2f7e`）；只修复缺陷并重做审阅/批注交互，不新增 Word 功能大类。已打新标签 `v0.1.2`，不覆盖 `v0.1.1`。
 
@@ -22,7 +32,7 @@
 - **P1-2 快捷键**：`Ctrl+N/O/S/P`、`Ctrl+Z/Y(Shift+Z)`、`Ctrl+B/I/U`、`Ctrl+F/H`、`Ctrl+1/2/3`（再按一次回正文）、`Ctrl+Alt+M` 新建批注、`Ctrl+Shift+E` 切换审阅/编辑；不拦截 `Ctrl+C/V/X`；输入法组合态与输入框内不误触；Ribbon tooltip 与快捷键清单（选项/帮助、Rust `get_shortcuts`）同步。
 - **回归**：`verify-core.mjs` 20/20；`cargo test` 10/10。
 
-## 1.1 v0.1.1 紧急修复范围
+## 1.2 v0.1.1 紧急修复范围
 
 只修回归与架构隐患，不新增功能；已打标签 `v0.1.0` 保持不变，新标签 `v0.1.1`。
 
@@ -141,35 +151,49 @@ cd src-tauri && cargo check && cargo build && cargo test
 cd C:\typdoc && npm run tauri build
 ```
 
+**构建磁盘纪律（v0.1.3）**：`npm run build` 前会自动运行 `scripts/build-guard.mjs`（`prebuild` 钩子）：
+清理 `C:\typdoc-target\release\build\typdoc` 下过期哈希目录（默认只保留最新一份，每份约 200–300MB），
+并检查目标盘可用空间，低于 `TYPDOC_MIN_FREE_MB`（默认 1500MB）直接报错中止，避免再次把 C 盘写满。
+建议把 `CARGO_TARGET_DIR` 放在空间充足的分区（如 `D:\typdoc-target`）；不要用 `node_modules` 目录联接来省空间
+（Tauri CLI 解析原生模块会失败）。手动清理可执行：
+
+```powershell
+# 仅保留 release\build\typdoc 下最新一份哈希目录；其余可手动删除
+Get-ChildItem "C:\typdoc-target\release\build\typdoc" -Directory | Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 | Remove-Item -Recurse -Force
+# 可重新下载的缓存（删后首次构建会重新下载/解压，不影响源码与产物）
+Remove-Item "$env:LOCALAPPDATA\npm-cache\_cacache" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorAction SilentlyContinue
+```
+
 应用配置目录：`%APPDATA%\com.typdoc.app\`（`settings.json`、`recent_files.json`）；
 暂存草稿位于 `<app_cache_dir>\drafts\<uuid>\`；本地版本快照位于 `<app_data_dir>\snapshots\<hash>\`；
 另存为对话框默认打开系统「文档」目录且默认 `.typz`。
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.2）
+## 6. 构建与验收命令结果（v0.1.3）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run build` | PASS（tsc + vite build，311 modules） |
-| `node scripts/verify-core.mjs` | PASS，20/20（新增 v0.1.2：preamble 整块剥离与二次往返、富文本+图片+3×3 表格三次往返无 `unclosed delimiter`、空/仅标题/仅图片/仅表格边界往返、`validateTypstBalance` 配对校验与损坏 preamble 修复、sidecar 锚点恢复、v0.1.2 静态约束） |
+| `npm run build` | PASS（prebuild 磁盘守卫 + tsc + vite build，311 modules） |
+| `node scripts/verify-core.mjs` | PASS，21/21（v0.1.3 新增：全量转义往返、行首 `1.`、`#strong`/`#emph` 与旧标记兼容、字符串字面量转义、多行/嵌套/字符串内括号/块注释平衡扫描、边界文档连续两次保存稳定、未知节点降级不抛错、双路径恢复、构建守卫约束） |
 | `cd src-tauri && cargo check` | PASS，零错误零警告 |
-| `cd src-tauri && cargo test --release` | PASS，10/10（新增 `save_validation_rejects_unclosed_delimiter_and_accepts_default`） |
-| `npm run tauri build` | PASS，NSIS + MSI 双包（clean 构建，release 编译 49.05s） |
+| `cd src-tauri && cargo test --release` | PASS，11/11（新增 `v013_function_form_marks_and_escaped_text_compile`：逐字符 + 组合转义文本真实 Typst 编译校验） |
+| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 22.89s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.2"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.3"`、
 `decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`。
 输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
 
 | 产物 | 路径 |
 |---|---|
 | 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` |
-| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.2_x64-setup.exe` |
-| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.2_x64_en-US.msi` |
+| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.3_x64-setup.exe` |
+| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.3_x64_en-US.msi` |
 
-> 构建环境注意：本机 C 盘曾接近写满（`C:\typdoc-target\release\build\typdoc` 会累积多份约 287MB 的历史
-> `.lib`/`.rlib` 输出），表现为链接失败 `LNK1140`/`link.exe exit 1201`。打包前清理过期哈希目录、
-> 清理 `%LocalAppData%\npm-cache\_cacache` 与 `~\.cargo\registry\cache` 后可正常完成打包。
+> 构建环境：本机 C 盘曾因 `release\build\typdoc` 累积多份约 287MB 历史 `.lib`/`.rlib` 输出被写到 0 字节
+> （链接失败 `LNK1140` / `link.exe exit 1201`）。清理过期哈希目录、`npm-cache\_cacache`、`.cargo\registry\cache`
+> 后恢复；v0.1.3 已加 `prebuild` 磁盘守卫。本次构建后 C 盘约 45.8GB 可用、D 盘约 3.1GB 可用。
 > 正式版冒烟：启动 `C:\typdoc-target\release\typdoc.exe` 后进程 `Responding=True`、窗口标题 `TypDoc`、内存约 85MB。
 
 ---
@@ -209,6 +233,9 @@ C:\typdoc\
 - `.typz` 重新打包使用 Deflate；可读入 Zstandard 压缩条目（zip crate 不提供 zstd 写入）。
 - 导航「页面」为页码列表，不含页面缩略图。
 - 批注/建议/锚点仅在 `.typz` 完整支持；纯 `.typ` 保存会提示另存为 `.typz`。
+- v0.1.3 起 `.typz` 的 `state.json` 会附带 `model`（正文 JSON 快照）用于精确恢复，`main.typ` 仍是唯一可互操作的正文来源；
+  外部工具手工改写 `main.typ` 后重开 TypDoc 自己保存的 `.typz` 时，会优先恢复 `state.json` 中的模型而不是手工改动。
+- 双击 `.typz` 文件关联启动先到首页：v0.1.3 未做一次性补丁，记入 `docs/tech-debt.md` 后续统一处理。
 - v0.1.0 已按用户提供的 6 张 Word 截图复刻开始页/开始选项卡/文件页面与 Fluent 图标；
   控件布局与顺序已对齐，像素级细节仍以人工点测为准。
 - 开始选项卡的「绘图 / 设计 / 布局 / 引用 / 邮件 / 帮助」仅保留标签入口与占位；
@@ -219,7 +246,15 @@ C:\typdoc\
 
 ## 9. 人工验收步骤（建议顺序）
 
-### v0.1.2 修复轮人工验收（请先做这一组）
+### v0.1.3 人工验收（请先做这一项，再抽测 v0.1.2 组）
+
+Z1. **保存往返（第一优先）**：新建空白文档 → 输入多段中文 + 标题 + 加粗（含词中加粗，如「中文**加粗**字」）+ 一张图片 + 3×3 表格 → `Ctrl+S` 保存 `.typz` → 关闭 → 重新打开 → 确认内容完整、画布不空白、预览无 `unclosed delimiter`；用压缩软件看 `main.typ` 中加粗为 `#strong[...]`、斜体为 `#emph[...]`、preamble 多行 `#set text(...)` 完整闭合，`state.json` 含 `model` 与 `comments`/`suggestions`。
+Z2. **特殊字符**：正文输入 `= 开头 - 列表 + 加号 / 斜杠 1. 编号 -- // /* $x$` 以及反引号字符、`<l>`、`~w`、`@ref`、`#h`、`[x]`、`*b*`、`_i_` → 保存重开确认全部原样显示为文字，不被解析成标题/列表/注释/公式，预览不报错。
+Z3. **旧文档兼容**：打开一个旧版（v0.1.2 之前保存、正文含 `*加粗*` / `_斜体_`）的 `.typz` → 确认加粗/斜体仍正确识别，再保存重开内容不变。
+Z4. **审阅/批注/快捷键回归**：审阅模式打字生成下划线、删除生成删除线、接受/拒绝生效；`Ctrl+Alt+M` 新建批注卡片可保存/定位/删除；保存 `.typz` 关闭重开修订与批注仍在；快捷键 `Ctrl+S/Z/Y/B/I/U/F/H/1-3/E/N/O/P` 正常、输入法组合态不误触。
+Z5. **布局回归**：Ribbon 标签单行、按钮不叠字；右侧面板约 280px、可拖拽 220–560、可关闭；窄窗不覆盖 Ribbon/画布。
+
+### v0.1.2 修复轮人工验收（回归抽测）
 
 A1. **保存丢包（第一优先）**：新建空白文档 → 输入多段中文 + 标题 + 加粗 + 插入一张图片 + 3×3 表格 → `Ctrl+S` 保存 `.typz` → 关闭文档/窗口 → 重新打开该 `.typz` → 确认正文、标题、加粗、图片、表格全部完整、**画布不空白**、无 `unclosed delimiter` 报错；用压缩软件查看 `main.typ` 开头是完整的多行 `#set text(...)` 块（含右括号）。
 A2. **画布无源码**：新建空白只显示「未命名 N」与正文占位，不出现 `#import` / `#set text(` 等源码；打开一个含 `#let` / 复杂指令的外部 `.typ`，确认无法建模的内容收进默认折叠的「高级源码块 · N 行」卡片，点击可展开、默认不裸露。
@@ -234,7 +269,7 @@ A10. **边界不丢包**：分别测试空文档、仅一个标题、仅一张�
 
 ### v0.1.1 及之前回归（可抽测）
 
-1. **安装**：运行 `TypDoc_0.1.2_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
+1. **安装**：运行 `TypDoc_0.1.3_x64-setup.exe`（或 MSI），启动后确认原生窗口标题 `TypDoc`、开始页无崩。
 2. **测试 4 回归**：选项 → 常规 → 「新建文档默认中文字体」等线改宋体 → 点「确定」→
    检查标签不竖排、无横向滚动条 → 关闭重开 → 新建空白文档 → 确认生成源码含 `"SimSun"` 且页面不崩。
 3. **主题与防闪烁**：切深色 / 经典蓝 / 跟随系统，改 Windows 深色模式验证实时响应；关闭重开确认不闪浅色。
