@@ -223,7 +223,7 @@ assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-hei
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
 assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
-assert.equal(tauriConf.version, '0.1.2');
+assert.equal(tauriConf.version, '0.1.3');
 
 // 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
 const newDocSource = [
@@ -420,4 +420,171 @@ for (const token of ['collectSuggestionRuns', 'mergeOffset', 'verbatim-block-tog
   assert.ok(extSrc.includes(token), `扩展层缺少 v0.1.2 逻辑：${token}`);
 }
 
-console.log('verify-core: 20/20 PASS (含 30+ 项 v0.1.2 回归断言)');
+// ===== 21. v0.1.3 序列化/反解析收敛（对照 docs/architecture-borrowing.md）=====
+
+// 21.1 全量转义：行首/行内危险字符（= - + / -- // /* ` $ < > ~ @ # [ ] * _）不得变成块结构或注释
+const dangerText = '= 开头 - 列表 + 加号 / 斜杠 1. 编号 -- // /* $x$ `c` <l> ~w @ref #h [x] *b* _i_ a\\b';
+const dangerDoc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: dangerText }] }] };
+const dangerSrc = model.serializeModelToTypst([], dangerDoc);
+const dangerBody = dangerSrc.trim();
+assert.ok(!/^=/.test(dangerBody), '行首 = 必须转义，不得变成标题');
+assert.ok(dangerBody.includes('\\=') && dangerBody.includes('\\-') && dangerBody.includes('\\/'), '危险字符需全量转义');
+assert.ok(!/(^|[^\\])\/\//.test(dangerBody), '正文不得出现未转义的 // 注释起始');
+const dangerParsed = model.parseTypstToModel(dangerSrc);
+assert.equal(dangerParsed.doc.content.length, 1, '危险字符段落不得被拆成标题/列表/源码块');
+assert.equal(dangerParsed.doc.content[0].type, 'paragraph');
+assert.equal(dangerParsed.doc.content[0].content.map((n) => n.text).join(''), dangerText, '全量转义后往返文本必须一致');
+assert.equal(dangerParsed.unmodeledCount, 0, '正文危险字符不应产生 verbatimBlock');
+
+// 21.2 行首 1. 必须转义为有序列表字面量
+const numberedDoc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '1. 不是列表' }] }] };
+const numberedSrc = model.serializeModelToTypst([], numberedDoc);
+assert.ok(numberedSrc.includes('1\\. 不是列表'), '行首 1. 需转义');
+const numberedParsed = model.parseTypstToModel(numberedSrc);
+assert.equal(numberedParsed.doc.content[0].type, 'paragraph');
+assert.equal(numberedParsed.doc.content[0].content.map((n) => n.text).join(''), '1. 不是列表');
+
+// 21.3 函数形式内联标记（词中加粗不再用 *…*），旧版 *…* / _…_ 仍可解析
+const boldDoc = { type: 'doc', content: [{ type: 'paragraph', content: [
+  { type: 'text', text: '中' },
+  { type: 'text', text: '文', marks: [{ type: 'bold' }] },
+  { type: 'text', text: '字' },
+  { type: 'text', text: '斜', marks: [{ type: 'italic' }] },
+] }] };
+const boldSrc = model.serializeModelToTypst([], boldDoc);
+assert.ok(boldSrc.includes('#strong[文]'), '加粗序列化为 #strong[…]');
+assert.ok(boldSrc.includes('#emph[斜]'), '斜体序列化为 #emph[…]');
+const boldParsed = model.parseTypstToModel(boldSrc);
+const boldRuns = boldParsed.doc.content[0].content;
+assert.ok(boldRuns.some((n) => n.text === '文' && (n.marks ?? []).some((m) => m.type === 'bold')), '#strong 需解析回 bold mark');
+assert.ok(boldRuns.some((n) => n.text === '斜' && (n.marks ?? []).some((m) => m.type === 'italic')), '#emph 需解析回 italic mark');
+const legacyMarkup = model.parseTypstToModel('普通 *旧加粗* 与 _旧斜体_ 文本\n');
+const legacyRuns = legacyMarkup.doc.content[0].content;
+assert.ok(legacyRuns.some((n) => n.text === '旧加粗' && (n.marks ?? []).some((m) => m.type === 'bold')), '旧版 *…* 需兼容');
+assert.ok(legacyRuns.some((n) => n.text === '旧斜体' && (n.marks ?? []).some((m) => m.type === 'italic')), '旧版 _…_ 需兼容');
+
+// 21.4 字符串字面量转义：引号与换行不得破坏 preamble 行结构
+const titleLines = model.preambleFromSettings({ ...defaultsMod.DEFAULT_SETTINGS }, '标题"引号"\n换行', installedFonts);
+const titleLine = titleLines.find((l) => l.startsWith('#set document'));
+assert.ok(titleLine && titleLine.includes('\\"引号\\"'), 'title 中的引号需转义');
+assert.ok(titleLine && titleLine.includes('\\n换行'), 'title 中的换行需转义为 \\n');
+assert.ok(!titleLines.some((l) => l.includes('\n')), 'preamble 每行不得包含未转义换行');
+
+// 21.5 平衡扫描：多行 #set text / #set par、嵌套括号、字符串内括号、块注释里的括号
+const complexSource = [
+  '#import "@preview/pointless-size:0.1.3": zh, zihao',
+  '#set document(title: "标题(含括号)与\\"引号\\"")',
+  '#let f(x) = ((x + 1))',
+  '#set text(',
+  '  font: ("DengXian", "SimSun"),',
+  '  /* ) 注释里的括号不参与计数 */',
+  '  size: zh(5),',
+  ')',
+  '#set par(',
+  '  justify: true,',
+  '  first-line-indent: (amount: 2em, all: true),',
+  ')',
+  '',
+  '正文第一段',
+].join('\n');
+const complexBlockParsed = model.parseTypstToModel(complexSource);
+assert.equal(complexBlockParsed.preamble.length, 12, '多行指令块 + 嵌套括号 + 字符串/注释内括号必须整块收入 preamble');
+assert.ok(complexBlockParsed.preamble.some((l) => l.includes('title: "标题(含括号)与\\"引号\\""')), '字符串内括号不得截断块');
+assert.ok(complexBlockParsed.preamble.some((l) => l.includes('注释里的括号不参与计数')), '块注释行需随块保留');
+assert.equal(complexBlockParsed.doc.content.length, 1);
+assert.equal(complexBlockParsed.doc.content[0].type, 'paragraph');
+assert.equal(complexBlockParsed.doc.content[0].content.map((n) => n.text).join(''), '正文第一段');
+assert.equal(model.validateTypstBalance(model.serializeModelToTypst(complexBlockParsed.preamble, complexBlockParsed.doc)), null);
+
+// 21.6 连续保存两次结果稳定（幂等），覆盖空文档/仅标题/图片/表格/批注与删除修订
+const boundaryDocs = [
+  { type: 'doc', content: [] },
+  { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '仅标题' }] }] },
+  { type: 'doc', content: [{ type: 'image', attrs: { relPath: 'assets/a.png', src: 'assets/a.png' } }] },
+  { type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '表头' }] }] }] }] }] },
+  { type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: '批注文字', marks: [{ type: 'typdocComment', attrs: { id: 'c1' } }] },
+    { type: 'text', text: '删除修订', marks: [{ type: 'typdocSuggestion', attrs: { kind: 'delete' } }] },
+    { type: 'text', text: '未决插入', marks: [{ type: 'typdocSuggestion', attrs: { kind: 'insert' } }] },
+  ] }] },
+];
+for (const boundary of boundaryDocs) {
+  const s1 = model.serializeModelToTypst(richPreamble, boundary);
+  assert.equal(model.validateTypstBalance(s1), null, '边界文档首次保存需配对');
+  const p1 = model.parseTypstToModel(s1);
+  const s2 = model.serializeModelToTypst(p1.preamble, p1.doc);
+  const p2 = model.parseTypstToModel(s2);
+  const s3 = model.serializeModelToTypst(p2.preamble, p2.doc);
+  assert.equal(model.validateTypstBalance(s2), null, '边界文档二次保存需配对');
+  assert.equal(s2, s3, '连续保存两次结果必须稳定');
+  assert.ok(!s1.includes('未决插入'), '未决插入修订不得写入正式 .typ');
+  assert.ok(!s1.includes(' typdoc'), '批注/修订标记名不得泄漏进 .typ');
+}
+
+// 21.7 序列化绝不抛错：未知节点降级为文本，畸形节点不中断整篇保存
+const unknownDoc = { type: 'doc', content: [
+  { type: 'mysteryBlock', attrs: {}, content: [{ type: 'text', text: '未知块文本' }] },
+  { type: 'paragraph', content: [{ type: 'mysteryInline', content: [{ type: 'text', text: '内联未知' }] }, { type: 'text', text: '正常' }] },
+] };
+let unknownOut = '';
+assert.doesNotThrow(() => { unknownOut = model.serializeModelToTypst([], unknownDoc); }, '未知节点不得抛错');
+assert.ok(unknownOut.includes('未知块文本'), '未知块降级需保留文本');
+assert.ok(unknownOut.includes('正常'), '未知内联节点不得吞掉后续文本');
+const throwingDoc = { type: 'doc', content: [
+  { type: 'paragraph', get content() { throw new Error('boom'); } },
+  { type: 'paragraph', content: [{ type: 'text', text: '异常之后的段落' }] },
+] };
+let throwingOut = '';
+assert.doesNotThrow(() => { throwingOut = model.serializeModelToTypst([], throwingDoc); }, '单节点异常不得让保存崩溃');
+assert.ok(throwingOut.includes('异常之后的段落'), '异常节点之后的内容必须照常序列化');
+
+// 21.8 双路径恢复：state.json 的 model 精确恢复；无 model / 非法 model 回退 best-effort 解析
+const stateModel = { type: 'doc', content: [{ type: 'paragraph', content: [
+  { type: 'text', text: '来自 state.json 的正文' },
+  { type: 'text', text: '加粗', marks: [{ type: 'bold' }] },
+] }] };
+const dualSource = model.serializeModelToTypst(
+  ['#set text(', '  size: zh(5),', ')', '', 'main.typ 里的旧正文'],
+  { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'main.typ 里的旧正文' }] }] },
+);
+const fromState = model.restoreModelFromSidecar(dualSource, { model: stateModel });
+assert.equal(fromState.fromState, true, '带 model 的 .typz 应走状态精确恢复');
+assert.equal(fromState.doc.content[0].content.map((n) => n.text).join(''), '来自 state.json 的正文加粗');
+assert.deepEqual(fromState.preamble, ['#set text(', '  size: zh(5),', ')'], 'preamble 仍取 main.typ 源码');
+fromState.doc.content[0].content[0].text = '被修改';
+assert.equal(stateModel.content[0].content[0].text, '来自 state.json 的正文', '恢复的 model 必须深拷贝，不能改到入参');
+const fromParse = model.restoreModelFromSidecar(dualSource, null);
+assert.equal(fromParse.fromState, false, '外部 .typ 走 best-effort 解析');
+assert.equal(fromParse.doc.content[0].content.map((n) => n.text).join(''), 'main.typ 里的旧正文');
+const badModel = model.restoreModelFromSidecar(dualSource, { model: { type: 'doc' } });
+assert.equal(badModel.fromState, false, '非法 model 必须回退解析');
+assert.equal(model.isValidDocModel(stateModel), true);
+assert.equal(model.isValidDocModel({ type: 'doc' }), false);
+assert.equal(model.isValidDocModel({ type: 'doc', content: [{ nope: 1 }] }), false);
+assert.equal(model.isValidDocModel(null), false);
+
+// 21.9 v0.1.3 静态约束：借鉴清单存在、编辑器接入双路径与模型快照
+const borrowing = readFileSync(fileURLToPath(new URL('../docs/architecture-borrowing.md', import.meta.url)), 'utf8');
+for (const token of ['escapeMarkup', 'readBalancedFrom', 'splitTopLevel', 'scanTopLevel', 'STATE_MARKER', '暂不重构']) {
+  assert.ok(borrowing.includes(token), `架构对照文档缺少：${token}`);
+}
+const modelSrc = readFileSync(fileURLToPath(new URL('../src/editor/typstModel.ts', import.meta.url)), 'utf8');
+for (const token of ['export function escapeTypstText', '#strong[', '#emph[', 'export function restoreModelFromSidecar', 'export function isValidDocModel']) {
+  assert.ok(modelSrc.includes(token), `typstModel 缺少 v0.1.3 收敛逻辑：${token}`);
+}
+assert.ok(editorSrc.includes('restoreModelFromSidecar('), 'EditorPage 需接入双路径恢复');
+assert.ok(editorSrc.includes('...(model ? { model } : {})'), '保存 sidecar 需附带 model 快照');
+const typesSrc = readFileSync(fileURLToPath(new URL('../src/services/types.ts', import.meta.url)), 'utf8');
+assert.ok(/model\?: unknown/.test(typesSrc), 'SidecarData 需声明 model 快照字段');
+
+// 21.10 构建磁盘纪律：prebuild 守卫、清理过期哈希目录与空间阈值检查存在
+const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
+assert.equal(pkg.version, '0.1.3', 'package.json 版本应为 0.1.3');
+assert.equal(pkg.scripts.prebuild, 'node scripts/build-guard.mjs', 'npm run build 前必须运行磁盘守卫');
+const guardSrc = readFileSync(fileURLToPath(new URL('../scripts/build-guard.mjs', import.meta.url)), 'utf8');
+for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfsSync', 'rmSync', 'process.exit(1)']) {
+  assert.ok(guardSrc.includes(token), `build-guard 缺少磁盘纪律逻辑：${token}`);
+}
+assert.ok(!/mklink|\/J|Junction/i.test(guardSrc), '不得用 node_modules 目录联接绕过空间检查');
+
+console.log('verify-core: 21/21 PASS (含 30+ 项 v0.1.2 回归断言与 9 组 v0.1.3 序列化/双路径/磁盘守卫断言)');
