@@ -313,17 +313,61 @@ export const TypstRef = Node.create({
   },
 });
 
-/** 目录：块级原子节点，序列化为 `#outline()`。 */
+/** 目录：块级原子节点，序列化为 `#outline(...)`（v0.1.6 支持标题/深度/缩进样式）。 */
 export const TocBlock = Node.create({
   name: 'tocBlock',
   group: 'block',
   atom: true,
   selectable: true,
+  addAttributes() {
+    return {
+      title: { default: '' },
+      hideTitle: { default: false },
+      depth: { default: 0 },
+      indent: { default: '' },
+    };
+  },
   parseHTML() {
     return [{ tag: 'div.typst-toc' }];
   },
-  renderHTML() {
-    return ['div', { class: 'typst-toc', 'data-toc': 'true' }, '目录（Typst #outline 自动生成）'];
+  renderHTML({ node }) {
+    const title = node.attrs.title ? String(node.attrs.title) : node.attrs.hideTitle ? '' : '目录';
+    const depth = Number(node.attrs.depth ?? 0);
+    const meta = [title ? `标题：${title}` : '无标题', depth ? `深度 ${depth}` : '全部级别', node.attrs.indent ? `缩进 ${String(node.attrs.indent)}` : '']
+      .filter(Boolean)
+      .join(' · ');
+    return ['div', { class: 'typst-toc', 'data-toc': 'true', 'data-toc-meta': meta }, `目录（Typst #outline 自动生成 · ${meta}）`];
+  },
+});
+
+/** 文本框（v0.1.6）：块级原子节点，映射 Typst #block 近似；横排/竖排通过 attrs.vertical 区分。 */
+export const TextBox = Node.create({
+  name: 'textBox',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      text: { default: '' },
+      vertical: { default: false },
+      preset: { default: 'simple' },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div.typst-textbox' }];
+  },
+  renderHTML({ node }) {
+    const vertical = Boolean(node.attrs.vertical);
+    return [
+      'div',
+      {
+        class: `typst-textbox${vertical ? ' is-vertical' : ''}`,
+        'data-textbox': 'true',
+        'data-text': String(node.attrs.text ?? ''),
+        title: vertical ? '竖排文本框（双击编辑）' : '文本框（双击编辑）',
+      },
+      String(node.attrs.text ?? '') || '（空文本框）',
+    ];
   },
 });
 
@@ -473,6 +517,7 @@ export function editorExtensions(trackChanges?: TrackChangesState) {
     TocBlock,
     PageBreak,
     BibliographyBlock,
+    TextBox,
     ...(trackChanges ? [TrackChanges(trackChanges)] : []),
   ];
 }

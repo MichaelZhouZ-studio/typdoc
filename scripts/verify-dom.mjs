@@ -62,6 +62,10 @@ const ribbonProps = {
   onInsertMath: noop, onInsertFootnote: noop, onInsertToc: noop, onInsertPageBreak: noop,
   onInsertCrossRef: noop, onInsertBibliography: noop, onImageWidth: noop, onImageCaption: noop,
   onOpenHelp: noop, onOpenShortcuts: noop, onOpenFeedback: noop, onOpenDocs: noop,
+  customStyles: [], onApplyStyle: noop, onOpenCreateStyle: noop, onOpenApplyStyles: noop,
+  headerFooter: { preset: 'blank', headerText: '', headerLeft: '', headerCenter: '', headerRight: '', footerText: '', showPageNumber: false, firstPageDifferent: false, headerFirst: '', footerFirst: '', oddEvenDifferent: false, headerEven: '', footerEven: '', headerDistanceCm: 1.25, footerDistanceCm: 1.25 },
+  onApplyHeaderFooterPreset: noop, onOpenHeaderFooterEdit: noop, onRemoveHeaderFooter: noop,
+  onInsertTextBox: noop, onOpenPageSetup: noop, onInsertTocStyle: noop, onRemoveToc: noop,
 };
 const renderRibbon = (patch) => renderToStaticMarkup(React.createElement(Ribbon, { ...ribbonProps, ...patch }));
 
@@ -92,7 +96,12 @@ for (const label of ['下标（尚未实现）', '上标（尚未实现）', '�
   ok(disabledWith(home, `title="${label}"`), `未实现按钮应 disabled 且有 tooltip：${label}`);
 }
 ok(disabledWith(home, 'title="尚未实现：共享与协作（仅本地处理）"'), '共享按钮应禁用并说明');
-ok(disabledWith(home, 'title="尚未实现：无间隔样式"'), '未实现的样式预设应禁用');
+// v0.1.6：主行样式块全部可用（正文/无间隔/标题1/标题2/标题/副标题），不再有禁用假样式
+for (const styleLabel of ['正文', '无间隔', '标题 1', '标题 2', '标题', '副标题']) {
+  const card = (home.match(/<button[^>]*>/g) ?? []).find((t) => t.includes('w-style-card') && !t.includes('disabled'));
+  ok(Boolean(card), '样式库主行应存在可用样式卡片');
+  ok(home.includes(`>${styleLabel}</button>`), `样式库主行缺少样式块：${styleLabel}`);
+}
 
 // 4. 插入 / 视图 / 审阅选项卡分组
 const insert = renderRibbon({ tab: 'insert' });

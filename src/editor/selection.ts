@@ -1,6 +1,8 @@
 import type { Editor } from '@tiptap/core';
 import { ZIHAO_OPTIONS } from '../services/defaults';
 import type { DocumentTypography } from './typstModel';
+import { detectStyleLabel } from './styles';
+import type { StyleDef } from './styles';
 
 /** Ribbon 与状态栏共享的唯一选区状态源。 */
 export interface SelectionState {
@@ -44,9 +46,18 @@ export function sizeValueToLabel(value: string): string {
  * - 选区内汇总所有文本节点的属性，不一致时显示「混合」或 false；
  * - 无显式 mark 时回退到文档级 preamble 默认字体/字号。
  */
+function sizeValueToPt(value: string): number | null {
+  const [mode, raw] = value.split(':');
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  if (mode === 'zh') return ZIHAO_OPTIONS.find((o) => o.arg === n)?.pt ?? null;
+  return n;
+}
+
 export function computeSelectionState(
   editor: Editor | null,
   defaults: DocumentTypography,
+  customStyles: StyleDef[] = [],
 ): SelectionState {
   const empty: SelectionState = {
     style: '正文',
@@ -83,9 +94,11 @@ export function computeSelectionState(
   };
 
   // 块级节点与段落对齐
+  let inBlockquote = false;
   state.doc.nodesBetween(from, Math.max(to, from + 1), (node) => {
     if (node.type.name === 'heading') styles.add(`标题 ${node.attrs.level}`);
     else if (node.type.name === 'paragraph') styles.add('正文');
+    if (node.type.name === 'blockquote') inBlockquote = true;
     if (node.type.name === 'paragraph' || node.type.name === 'heading') {
       aligns.add(String(node.attrs.textAlign ?? 'justify'));
     }
@@ -148,17 +161,35 @@ export function computeSelectionState(
   const align = single(aligns);
 
   const sizeValue = size.mixed ? MIXED : (size.value ?? defaults.sizeValue);
+  const resolvedSizePt = size.mixed ? null : sizeValueToPt(sizeValue);
+  const resolvedColor = color.mixed ? '#1f1f1f' : (color.value ?? '#1f1f1f');
+  const resolvedStyle = style.mixed ? MIXED : (style.value ?? '正文');
+  const resolvedBold = oneBool(bools.bold);
+  const resolvedItalic = oneBool(bools.italic);
+  const resolvedUnderline = oneBool(bools.underline);
+  const styleLabel = resolvedStyle === MIXED || size.mixed || color.mixed
+    ? resolvedStyle
+    : detectStyleLabel({
+        style: resolvedStyle,
+        bold: resolvedBold,
+        italic: resolvedItalic,
+        underline: resolvedUnderline,
+        color: resolvedColor,
+        sizePt: resolvedSizePt,
+        inBlockquote,
+        custom: customStyles,
+      });
   return {
-    style: style.mixed ? MIXED : (style.value ?? '正文'),
+    style: styleLabel,
     font: font.mixed ? MIXED : (font.value ?? defaults.font),
     sizeValue,
     sizeLabel: size.mixed ? MIXED : sizeValueToLabel(sizeValue),
-    bold: oneBool(bools.bold),
-    italic: oneBool(bools.italic),
-    underline: oneBool(bools.underline),
+    bold: resolvedBold,
+    italic: resolvedItalic,
+    underline: resolvedUnderline,
     strike: oneBool(bools.strike),
     highlight: oneBool(bools.highlight),
-    color: color.mixed ? '#1f1f1f' : (color.value ?? '#1f1f1f'),
+    color: resolvedColor,
     align: align.mixed ? MIXED : (align.value ?? 'justify'),
     bulletList: oneBool(bools.bulletList),
     orderedList: oneBool(bools.orderedList),

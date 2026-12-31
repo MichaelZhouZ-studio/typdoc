@@ -27,6 +27,7 @@ const model = loadTS('../src/editor/typstModel.ts');
 const findMod = loadTS('../src/editor/findHighlight.ts');
 const textDiff = loadTS('../src/editor/textDiff.ts');
 const plugins = loadTS('../src/plugins/manifests.ts');
+const geoMod = loadTS('../src/editor/pageGeometry.ts');
 
 // 1. 插入修订：在「你好」中间插入 X
 const before = { text: '你好', positions: [1, 2] };
@@ -882,4 +883,142 @@ const settingsPage6 = readFileSync(fileURLToPath(new URL('../src/pages/SettingsP
 assert.ok(settingsPage6.includes('跟随系统（内置）') && settingsPage6.includes('跟随系统（液态玻璃）'), '选项页需明确两套跟随系统文案');
 assert.ok(settingsPage6.includes('不参与跟随系统'), '选项页需说明经典蓝不参与跟随系统');
 
-console.log('verify-core: 24/24 PASS (含 v0.1.6 皮肤×模式双跟随主题/旧设置迁移/首帧预应用)');
+// 25. v0.1.6：页眉页脚 / 页面设置 / 文本框 / 目录样式 / 样式定义 / 图表引用
+const basePre = model.preambleFromSettings({ defaultFont: 'DengXian', defaultFontSizeArg: 5, paper: 'a4', marginX: 2.5, marginY: 2.5 }, '测试');
+// 25.1 页眉页脚
+const hfThree = { ...model.defaultHeaderFooter(), preset: 'three-col', headerLeft: '左', headerCenter: '中', headerRight: '右' };
+const preHf = model.applyHeaderFooterToPreamble(basePre, hfThree);
+const hfLine = preHf.find((l) => l.startsWith('#set page(header:'));
+assert.ok(hfLine && hfLine.includes('grid(columns: (1fr, 1fr, 1fr)') && hfLine.includes('align(left)[左]'), '三栏页眉应生成 Typst grid');
+assert.ok(hfLine.includes('header-ascent: 1.25cm') && hfLine.includes('footer-descent: 1.25cm'), '页眉页脚距边界应写入 header-ascent/footer-descent');
+assert.equal(preHf.filter((l) => l.startsWith('#set page(header:')).length, 1, '重复应用不得叠加页眉页脚行');
+const hfBack = model.parseHeaderFooterFromPreamble(preHf);
+assert.equal(hfBack.preset, 'three-col');
+assert.equal(hfBack.headerLeft, '左');
+assert.equal(hfBack.headerRight, '右');
+const hfBorder = model.applyHeaderFooterToPreamble(basePre, { ...model.defaultHeaderFooter(), preset: 'border', headerText: '标题' });
+assert.ok(hfBorder.some((l) => l.startsWith('#set page(header:') && l.includes('stroke: (bottom: 0.5pt + luma(150))')), '边线型页眉应生成底部描边 block');
+const hfPageNo = model.buildHeaderFooterTypst({ ...model.defaultHeaderFooter(), preset: 'page-number', showPageNumber: true });
+assert.ok(hfPageNo.includes('context [第 #counter(page).display() 页 / 共 #counter(page).final().first() 页]'), '页码应使用 context 计数器 + 总页数');
+const hfFirst = model.buildHeaderFooterTypst({ ...model.defaultHeaderFooter(), preset: 'border', headerText: 'H', firstPageDifferent: true, headerFirst: '首页' });
+assert.ok(hfFirst.includes('context { if counter(page).get().first() == 1 [首页] else '), '首页不同应生成 context 条件');
+const hfOdd = model.buildHeaderFooterTypst({ ...model.defaultHeaderFooter(), preset: 'border', headerText: '奇', oddEvenDifferent: true, headerEven: '偶' });
+assert.ok(hfOdd.includes('calc.odd(counter(page).get().first())') && hfOdd.includes('[偶]'), '奇偶页不同应生成 calc.odd 条件');
+const hfBoth = model.buildHeaderFooterTypst({ ...model.defaultHeaderFooter(), preset: 'three-col', headerCenter: '中', firstPageDifferent: true, headerFirst: '首页', oddEvenDifferent: true, headerEven: '偶' });
+assert.ok(hfBoth.includes('let n = counter(page).get().first(); if n == 1 [首页] else if calc.odd(n)'), '首页+奇偶同时启用应生成组合条件');
+const preHfBlank = model.applyHeaderFooterToPreamble(preHf, model.defaultHeaderFooter());
+assert.ok(!preHfBlank.some((l) => l.startsWith('#set page(header:')), '空白预设应移除页眉页脚托管行');
+assert.equal(model.parseHeaderFooterFromPreamble(preHfBlank).preset, 'blank');
+assert.ok(!preHfBlank.join('\n').includes('#outline(title:'), '清理阶段无干扰');
+
+// 25.2 页面设置
+const psBase = model.defaultPageSetup();
+const psApplied = model.applyPageSetupToPreamble(preHf, {
+  ...psBase, paper: 'b5', orientation: 'landscape', marginTopCm: 2, marginBottomCm: 2.5, marginLeftCm: 3, marginRightCm: 2,
+  gutterCm: 1, gutterPosition: 'left', columns: 2, gridType: 'lines-and-chars', verticalAlign: 'center',
+});
+const psLine = psApplied.find((l) => l.startsWith('#set page(') && !l.includes('header:'));
+assert.ok(psLine === '#set page(paper: "iso-b5", flipped: true, columns: 2, margin: (top: 2cm, bottom: 2.5cm, left: 4cm, right: 2cm))', `页面设置行错误：${psLine}`);
+const psBack = model.parsePageSetupFromPreamble(psApplied);
+assert.equal(psBack.paper, 'b5');
+assert.equal(psBack.orientation, 'landscape');
+assert.equal(psBack.marginLeftCm, 3, '标记应保留不含装订线的原始左边距');
+assert.equal(psBack.columns, 2);
+assert.equal(psBack.gridType, 'lines-and-chars');
+assert.equal(psBack.verticalAlign, 'center', 'Typst 无对应的偏好项应随标记往返');
+const psCustom = model.buildPageSetupTypst({ ...psBase, paper: 'custom', customWidthCm: 18, customHeightCm: 26 });
+assert.ok(psCustom.includes('width: 18cm, height: 26cm'), '自定义纸张应写入 width/height');
+// 页面设置后再用快速布局（只改纸张）不得丢页眉页脚行与四边页边距
+const psThenLayout = model.applyLayoutToPreamble(psApplied, { paper: 'a4' });
+assert.ok(psThenLayout.some((l) => l.startsWith('#set page(header:')), '快速布局不得删除页眉页脚行');
+assert.ok(psThenLayout.some((l) => l.includes('margin: (top: 2cm, bottom: 2.5cm, left: 4cm, right: 2cm)')), '快速布局未指定边距时应保留四边独立页边距');
+const psThenLayout2 = model.applyLayoutToPreamble(psApplied, { marginX: 1.5, marginY: 1.5 });
+assert.ok(psThenLayout2.some((l) => l.includes('margin: (x: 1.5cm, y: 1.5cm)')), '显式指定 X/Y 边距时按 x/y 写入');
+assert.deepEqual(model.pageSetupToSettingsPatch({ ...psBase, paper: 'iso-b5', marginLeftCm: 2, marginRightCm: 4, marginTopCm: 1, marginBottomCm: 2 }), { paper: 'b5', marginX: 3, marginY: 1.5 });
+assert.equal(model.normalizePaperId('iso-b5'), 'b5');
+assert.equal(model.normalizePaperId('us-letter'), 'letter');
+assert.equal(model.normalizePaperId('b5'), 'b5');
+// 页面几何：详细边距解析平均 + 忽略页眉行
+const geoPs = geoMod.parsePageLayout(psThenLayout);
+assert.ok(Math.abs(geoPs.marginXCm - 3) < 1e-9 && Math.abs(geoPs.marginYCm - 2.25) < 1e-9, `画布几何应按四边平均值校准：${geoPs.marginXCm}/${geoPs.marginYCm}`);
+
+// 25.3 样式定义 marker
+const stylesMod = loadTS('../src/editor/styles.ts');
+const customStyle = { ...stylesMod.BUILTIN_STYLES[0], id: 'custom-demo', label: '我的重点', builtin: false, bold: true, color: '#c0392b', kind: 'character' };
+const preStyles = model.applyStyleDefsToPreamble(basePre, stylesMod.serializeCustomStyles([customStyle]));
+assert.ok(preStyles.some((l) => l.startsWith('#let typdoc-styles = ')), '自定义样式应写入 #let typdoc-styles');
+const parsedCustom = stylesMod.parseCustomStyles(preStyles);
+assert.equal(parsedCustom.length, 1);
+assert.equal(parsedCustom[0].label, '我的重点');
+assert.equal(parsedCustom[0].color, '#c0392b');
+assert.equal(model.applyStyleDefsToPreamble(preStyles, []).some((l) => l.startsWith('#let typdoc-styles')), false, '无自定义样式时移除标记');
+assert.equal(stylesMod.BUILTIN_STYLES.filter((s) => s.group === 'main').length, 6, '主行样式应为 6 个');
+const menuGroups = new Set(stylesMod.BUILTIN_STYLES.map((s) => s.label));
+for (const label of ['不明显强调', '强调', '明显强调', '要点', '引用', '明显引用', '不明显参考', '明显参考', '书籍标题', '列表段落']) {
+  assert.ok(menuGroups.has(label), `样式库展开菜单缺少：${label}`);
+}
+
+// 25.4 文本框往返
+const tbH = model.serializeTextBox({ type: 'textBox', attrs: { text: '横排 文本', vertical: false } });
+assert.equal(tbH, '#block(width: 100%, inset: 8pt, stroke: 0.5pt + luma(150), radius: 2pt)[横排 文本]');
+const tbV = model.serializeTextBox({ type: 'textBox', attrs: { text: '竖排', vertical: true } });
+assert.ok(tbV.includes('height: 5em') && tbV.includes('#rotate(90deg, reflow: true)[竖排]'), '竖排文本框应设置高度并旋转内容');
+const tbDoc = { type: 'doc', content: [{ type: 'textBox', attrs: { text: '竖排', vertical: true } }, { type: 'paragraph', content: [{ type: 'text', text: '正文' }] }] };
+const tbSrc = model.serializeModelToTypst(basePre, tbDoc);
+const tbParsed = model.parseTypstToModel(tbSrc);
+const tbNode = tbParsed.doc.content.find((n) => n.type === 'textBox');
+assert.ok(tbNode && tbNode.attrs.text === '竖排' && tbNode.attrs.vertical === true, '文本框应可反解析往返');
+assert.ok(tbSrc.includes('#block(width: 100%, height: 5em'), '文本框源码应写入正文');
+
+// 25.5 目录样式往返
+const tocDoc = { type: 'doc', content: [{ type: 'tocBlock', attrs: { title: '目录', depth: 3, indent: 'auto' } }] };
+const tocSrc = model.serializeModelToTypst(basePre, tocDoc);
+assert.ok(tocSrc.includes('#outline(title: [目录], depth: 3, indent: auto)'), `目录样式序列化错误：${tocSrc}`);
+const tocParsed = model.parseTypstToModel(tocSrc).doc.content.find((n) => n.type === 'tocBlock');
+assert.equal(tocParsed.attrs.title, '目录');
+assert.equal(tocParsed.attrs.depth, 3);
+assert.equal(tocParsed.attrs.indent, 'auto');
+const tocDoc2 = { type: 'doc', content: [{ type: 'tocBlock', attrs: { hideTitle: true, depth: 2, indent: '1em' } }] };
+const tocSrc2 = model.serializeModelToTypst(basePre, tocDoc2);
+assert.ok(tocSrc2.includes('#outline(title: none, depth: 2, indent: 1em)'), '自动目录2 序列化错误');
+assert.equal(model.parseTypstToModel(tocSrc2).doc.content.find((n) => n.type === 'tocBlock').attrs.hideTitle, true);
+assert.ok(model.serializeModelToTypst(basePre, { type: 'doc', content: [{ type: 'tocBlock' }] }).includes('#outline()'), '无属性目录保持 #outline()');
+
+// 25.6 图表题注引用（fig-N 标签）与引用前缀
+const figDoc = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '章' }] },
+    { type: 'image', attrs: { relPath: 'assets/a.png', caption: '示意图' } },
+    { type: 'paragraph', content: [{ type: 'text', text: '见' }, { type: 'typstRef', attrs: { target: 'fig-1', label: '图 1' } }] },
+  ],
+};
+const figSrc = model.serializeModelToTypst(basePre, figDoc);
+assert.ok(figSrc.includes('#figure(image("assets/a.png"), caption: [示意图]) <fig-1>'), `图表引用应给题注图追加 <fig-1> 标签：${figSrc}`);
+assert.ok(figSrc.includes('\n= 章\n'), '仅图表引用时标题不应追加 h-N 标签');
+const figParsed = model.parseTypstToModel(figSrc.replace('#figure(image("assets/a.png")', '#figure(image("assets/a.png")'));
+const figImg = figParsed.doc.content.find((n) => n.type === 'image');
+assert.ok(figImg && figImg.attrs.caption === '示意图' && figImg.attrs.refId === 'fig-1', '带标签题注图应反解析 caption + refId');
+const preRefDoc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'typstRef', attrs: { target: 'h-1', label: '章', prefix: '见下' } }] }] };
+const preRefSrc = model.serializeModelToTypst(basePre, preRefDoc);
+assert.ok(preRefSrc.includes('见下@h-1'), '引用前缀应序列化在 @target 之前');
+
+// 25.7 静态约束：v0.1.6 接入点
+for (const token of ['onApplyStyle', 'onOpenPageSetup', 'applyHeaderFooterPreset', 'insertTextBox', 'insertTocStyle', 'PageSetupDialog', 'HeaderFooterDialog', 'CreateStyleDialog', 'TocDialog', 'onEditTextBox']) {
+  assert.ok(editorSrc3.includes(token), `EditorPage 缺少 v0.1.6 接入：${token}`);
+}
+for (const token of ['样式库展开菜单', '创建样式(S)', '清除格式(C)', '应用样式(A)', '页眉和页脚', '文本框', '自动目录 1', '自动目录 2', '自定义目录', '删除目录', '页面设置…', '奥斯汀', '花丝', '怀旧']) {
+  assert.ok(ribbonSrc3.includes(token), `Ribbon 缺少 v0.1.6 内容：${token}`);
+}
+const wfDialogsSrc = readFileSync(fileURLToPath(new URL('../src/components/WordFeatureDialogs.tsx', import.meta.url)), 'utf8');
+for (const token of ['页边距', '纸张', '布局', '文档网格', '装订线', '设为默认值', '流式排版', '不假装强制生效', '仅保存偏好']) {
+  assert.ok(wfDialogsSrc.includes(token), `页面设置/对话框缺少：${token}`);
+}
+const wfCss = readFileSync(fileURLToPath(new URL('../src/styles/word-ui.css', import.meta.url)), 'utf8');
+assert.ok(wfCss.includes('.page-setup-dialog') && wfCss.includes('.w-ribbon-menu') && wfCss.includes('.typst-textbox'), 'v0.1.6 组件样式缺失');
+const crossDialogSrc = readFileSync(fileURLToPath(new URL('../src/components/InsertDialogs.tsx', import.meta.url)), 'utf8');
+for (const token of ['引用类型', '引用内容', '插入为超链接', '见上方/见下方', '编号分隔符', '引用哪一个编号项']) {
+  assert.ok(crossDialogSrc.includes(token), `交叉引用对话框缺少：${token}`);
+}
+
+console.log('verify-core: 25/25 PASS (含 v0.1.6 主题双跟随/页眉页脚/页面设置/文本框/目录/图表引用/样式定义)');

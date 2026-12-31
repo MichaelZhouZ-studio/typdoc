@@ -24,6 +24,8 @@ export interface EditorKernelOptions {
   onTransaction?: (transaction: Transaction) => void;
   /** 粘贴剪贴板中的图片文件（插入/图片 粘贴上传）。 */
   onPasteImage?: (file: File) => void;
+  /** 双击文本框节点时请求编辑（v0.1.6）。 */
+  onEditTextBox?: (info: { pos: number; text: string; vertical: boolean }) => void;
 }
 
 export function createEditorKernel(options: EditorKernelOptions): Editor {
@@ -38,6 +40,32 @@ export function createEditorKernel(options: EditorKernelOptions): Editor {
       attributes: {
         class: 'typdoc-editor',
         spellcheck: 'false',
+      },
+      handleDoubleClick: (view, _pos, event) => {
+        if (!options.onEditTextBox) return false;
+        const target = event.target as HTMLElement | null;
+        const boxEl = target?.closest?.('[data-textbox="true"]') as HTMLElement | null;
+        if (!boxEl) return false;
+        // 通过节点 DOM 反查文档位置
+        let found: { pos: number; text: string; vertical: boolean } | null = null;
+        view.state.doc.descendants((node, pos) => {
+          if (found) return false;
+          if (node.type.name === 'textBox') {
+            const dom = view.nodeDOM(pos) as HTMLElement | null;
+            if (dom === boxEl || dom?.contains(boxEl)) {
+              found = { pos, text: String(node.attrs.text ?? ''), vertical: Boolean(node.attrs.vertical) };
+              return false;
+            }
+          }
+          return true;
+        });
+        if (found) {
+          const info = found as { pos: number; text: string; vertical: boolean };
+          event.preventDefault();
+          options.onEditTextBox(info);
+          return true;
+        }
+        return false;
       },
       handlePaste: (_view, event) => {
         const items = event.clipboardData?.items;

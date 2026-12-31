@@ -36,13 +36,28 @@ const DEFAULT_LAYOUT: PageLayoutInfo = {
 };
 
 export function parsePageLayout(preamble: string[]): PageLayoutInfo {
-  const joined = (preamble ?? []).join('\n');
-  const pageLine = /#set page\(([^\n]*)\)/.exec(joined)?.[1] ?? '';
+  const lines = (preamble ?? []).filter((l) => /^\s*#set page\(/.test(l) && !/^\s*#set page\(header:/.test(l));
+  const main = lines[0] ?? '';
+  const pageLine = /#set page\(([^\n]*)\)/.exec(main)?.[1] ?? '';
   const paper = /paper:\s*"([^"]+)"/.exec(pageLine)?.[1] ?? DEFAULT_LAYOUT.paper;
   const marginPair = /margin:\s*\(\s*x:\s*([\d.]+)cm\s*,\s*y:\s*([\d.]+)cm\s*\)/.exec(pageLine);
   const marginSingle = /margin:\s*([\d.]+)cm/.exec(pageLine);
-  const marginXCm = marginPair ? Number(marginPair[1]) : marginSingle ? Number(marginSingle[1]) : DEFAULT_LAYOUT.marginXCm;
-  const marginYCm = marginPair ? Number(marginPair[2]) : marginSingle ? Number(marginSingle[1]) : DEFAULT_LAYOUT.marginYCm;
+  // v0.1.6 页面设置对话框写入四边独立页边距：画布按左右/上下平均值校准。
+  const detailed = /margin:\s*\(\s*top:\s*([\d.]+)cm\s*,\s*bottom:\s*([\d.]+)cm\s*,\s*left:\s*([\d.]+)cm\s*,\s*right:\s*([\d.]+)cm\s*\)/.exec(pageLine);
+  const marginXCm = detailed
+    ? (Number(detailed[3]) + Number(detailed[4])) / 2
+    : marginPair
+      ? Number(marginPair[1])
+      : marginSingle
+        ? Number(marginSingle[1])
+        : DEFAULT_LAYOUT.marginXCm;
+  const marginYCm = detailed
+    ? (Number(detailed[1]) + Number(detailed[2])) / 2
+    : marginPair
+      ? Number(marginPair[2])
+      : marginSingle
+        ? Number(marginSingle[1])
+        : DEFAULT_LAYOUT.marginYCm;
   const columns = Math.max(1, Math.min(4, Number(/columns:\s*(\d+)/.exec(pageLine)?.[1] ?? 1)));
   const flipped = /flipped:\s*true/.test(pageLine);
   return {

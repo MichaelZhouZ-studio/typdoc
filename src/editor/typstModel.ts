@@ -31,11 +31,13 @@ function escapeTypstString(text: string): string {
     .replace(/\t/g, '\\t');
 }
 
-/** 应用设置里的纸张名（a4/b5/letter）→ Typst 合法 paper 名（a4/iso-b5/us-letter）。 */
+/** 应用设置里的纸张名（a4/a5/b5/letter/legal 或其 Typst 名）→ Typst 合法 paper 名。 */
 export function toTypstPaper(paper: string): string {
   const key = String(paper ?? '').trim().toLowerCase();
-  if (key === 'b5') return 'iso-b5';
-  if (key === 'letter') return 'us-letter';
+  if (key === 'b5' || key === 'iso-b5') return 'iso-b5';
+  if (key === 'letter' || key === 'us-letter') return 'us-letter';
+  if (key === 'legal' || key === 'us-legal') return 'us-legal';
+  if (key === 'a5') return 'a5';
   if (key === 'a4') return 'a4';
   return paper;
 }
@@ -267,7 +269,9 @@ export function serializeInline(node: DocNode): string {
   }
   if (node.type === 'typstRef') {
     const target = String(node.attrs?.target ?? '').trim();
-    return /^[A-Za-z0-9_-]+$/.test(target) ? `@${target}` : '';
+    if (!/^[A-Za-z0-9_-]+$/.test(target)) return '';
+    const prefix = typeof node.attrs?.prefix === 'string' ? node.attrs.prefix : '';
+    return `${prefix ? escapeTypstText(prefix) : ''}@${target}`;
   }
   if (node.type === 'image') {
     const rel = String(node.attrs?.relPath ?? node.attrs?.src ?? '');
@@ -282,7 +286,7 @@ export function serializeInline(node: DocNode): string {
   return (node.content ?? []).map(serializeInline).join('');
 }
 
-function serializeBlock(node: DocNode, headingLabel?: string): string {
+function serializeBlock(node: DocNode, headingLabel?: string, figureLabel?: string): string {
   switch (node.type) {
     case 'paragraph':
       return serializeInline({ type: 'paragraph', content: node.content });
@@ -316,10 +320,25 @@ function serializeBlock(node: DocNode, headingLabel?: string): string {
       if (!imageExpr) return '';
       const caption = typeof node.attrs?.caption === 'string' ? node.attrs.caption.replace(/\r?\n/g, ' ').trim() : '';
       // Typst 代码模式里嵌套调用不能带 `#`：figure(image(...), caption: [...]) 而不是 figure(#image(...))
-      return caption ? `#figure(${imageExpr.replace(/^#/, '')}, caption: [${escapeTypstText(caption)}])` : imageExpr;
+      if (!caption) return imageExpr;
+      const label = figureLabel ? ` <${figureLabel}>` : '';
+      return `#figure(${imageExpr.replace(/^#/, '')}, caption: [${escapeTypstText(caption)}])${label}`;
     }
-    case 'tocBlock':
-      return '#outline()';
+    case 'tocBlock': {
+      const title = typeof node.attrs?.title === 'string' ? node.attrs.title.trim() : '';
+      const hideTitle = Boolean(node.attrs?.hideTitle);
+      const depth = Math.max(0, Math.floor(Number(node.attrs?.depth ?? 0)));
+      const indent = typeof node.attrs?.indent === 'string' ? node.attrs.indent.trim() : '';
+      if (!title && !hideTitle && !depth && !indent) return '#outline()';
+      const args: string[] = [];
+      if (title) args.push(`title: [${escapeTypstText(title)}]`);
+      else if (hideTitle) args.push('title: none');
+      if (depth > 0) args.push(`depth: ${Math.min(6, depth)}`);
+      if (indent) args.push(`indent: ${indent}`);
+      return `#outline(${args.join(', ')})`;
+    }
+    case 'textBox':
+      return serializeTextBox(node);
     case 'pageBreak':
       return '#pagebreak()';
     case 'bibliographyBlock': {
@@ -368,16 +387,22 @@ export function serializeModelToTypst(preamble: string[], doc: DocNode): string 
   const blocks = doc.content ?? [];
   // 仅当正文含有交叉引用节点时给标题追加稳定标签 <h-N>（Typst `@h-N` 需要先有 label）；
   // 普通文档不追加标签，输出与 v0.1.4 保持一致。
-  let hasRef = false;
+  let hasHeadingRef = false;
+  let hasFigureRef = false;
   const detectRef = (n: DocNode) => {
     try {
-      if (n.type === 'typstRef') hasRef = true;
-      if (!hasRef) for (const c of n.content ?? []) detectRef(c);
+      if (n.type === 'typstRef') {
+        const target = String(n.attrs?.target ?? '');
+        if (/^fig-\d+$/.test(target)) hasFigureRef = true;
+        else hasHeadingRef = true;
+      }
+      for (const c of n.content ?? []) detectRef(c);
     } catch {
       // 畸形节点（getter 抛错等）跳过检测，由后续逐块 try/catch 兜底
     }
   };
   detectRef(doc);
+  const hasRef = hasHeadingRef || hasFigureRef;
   let hasMath = false;
   const detectMath = (n: DocNode) => {
     try {
@@ -389,7 +414,7 @@ export function serializeModelToTypst(preamble: string[], doc: DocNode): string 
   };
   detectMath(doc);
   const headingLabels = new Map<DocNode, string>();
-  if (hasRef) {
+  if (hasHeadingRef) {
     let seq = 0;
     const assign = (n: DocNode) => {
       try {
@@ -404,10 +429,26 @@ export function serializeModelToTypst(preamble: string[], doc: DocNode): string 
     };
     assign(doc);
   }
+  const figureLabels = new Map<DocNode, string>();
+  if (hasFigureRef) {
+    let figSeq = 0;
+    const assignFig = (n: DocNode) => {
+      try {
+        if (n.type === 'image' && typeof n.attrs?.caption === 'string' && n.attrs.caption.trim()) {
+          figSeq += 1;
+          figureLabels.set(n, `fig-${figSeq}`);
+        }
+        for (const c of n.content ?? []) assignFig(c);
+      } catch {
+        // 同上
+      }
+    };
+    assignFig(doc);
+  }
   const body = blocks
     .map((block) => {
       try {
-        return serializeBlock(block, headingLabels.get(block));
+        return serializeBlock(block, headingLabels.get(block), figureLabels.get(block));
       } catch {
         // 未知/畸形节点降级：优先保留可读文本，绝不因单节点异常中断保存
         try {
@@ -664,7 +705,7 @@ const INLINE_MARK_START = /^\s*#(?:text\(|underline\[|strike\[|highlight\[|link\
 const INLINE_MATH_START = /^\s*\$[^$\n]+\$/;
 const INLINE_REF_START = /^\s*@[A-Za-z0-9_-]+/;
 const IMAGE_LINE = /^\s*#?image\(\s*"((?:\\.|[^"])+)"\s*(?:,\s*width:\s*([^)]+?))?\s*\)\s*$/;
-const FIGURE_LINE = /^\s*#figure\(\s*(#?image\([^)\n]*\))\s*,\s*caption:\s*\[((?:\\.|[^\]])*)\]\s*\)\s*$/;
+const FIGURE_LINE = /^\s*#figure\(\s*(#?image\([^)\n]*\))\s*,\s*caption:\s*\[((?:\\.|[^\]])*)\]\s*\)(?:\s*<([A-Za-z0-9_:-]+)>)?\s*$/;
 
 function isBodyBlockStart(line: string): boolean {
   if (/^(={1,3}\s|-\s|\+\s|```)/.test(line)) return true;
@@ -800,7 +841,10 @@ function parseTypstFigure(line: string): DocNode | null {
   const img = parseTypstImage(m[1]);
   if (!img) return null;
   const caption = unescapeTypstText(m[2]).replace(/\r?\n/g, ' ').trim();
-  return { type: 'image', attrs: { ...img.attrs, ...(caption ? { caption } : {}) } };
+  return {
+    type: 'image',
+    attrs: { ...img.attrs, ...(caption ? { caption } : {}), ...(m[3] ? { refId: m[3] } : {}) },
+  };
 }
 
 /** 递归遍历并替换图片节点的 src 为真实 data URL，不影响 relPath 与正文序列化。 */
@@ -1039,8 +1083,23 @@ export function parseTypstToModel(source: string): {
       i += 1;
       continue;
     }
-    if (line.trim() === '#outline()') {
-      content.push({ type: 'tocBlock' });
+    if (/^#outline\(/.test(line.trim())) {
+      const inner = /^#outline\((.*)\)\s*$/.exec(line.trim())?.[1] ?? '';
+      const attrs: Record<string, unknown> = {};
+      const titleMatch = /title:\s*\[((?:\\.|[^\]])*)\]/.exec(inner);
+      if (titleMatch) attrs.title = unescapeTypstText(titleMatch[1]);
+      if (/title:\s*none/.test(inner)) attrs.hideTitle = true;
+      const depthMatch = /depth:\s*(\d+)/.exec(inner);
+      if (depthMatch) attrs.depth = Number(depthMatch[1]);
+      const indentMatch = /indent:\s*([^,)]+)/.exec(inner);
+      if (indentMatch) attrs.indent = indentMatch[1].trim();
+      content.push({ type: 'tocBlock', attrs });
+      i += 1;
+      continue;
+    }
+    const textBox = parseTypstTextBox(line);
+    if (textBox) {
+      content.push(textBox);
       i += 1;
       continue;
     }
@@ -1141,18 +1200,25 @@ export interface LayoutOptions {
 /** 将布局选项合并进 preamble：替换/插入 `#set page(...)` 与 `#set par(...)`，其余保留。 */
 export function applyLayoutToPreamble(preamble: string[], options: LayoutOptions): string[] {
   const joined = preamble.join('\n');
-  const pageLine = /#set page\(([^\n]*)\)/.exec(joined)?.[1] ?? '';
+  const mainPage = (preamble ?? []).find((l) => /^\s*#set page\(/.test(l) && !HF_LINE.test(l)) ?? '';
+  const pageLine = /#set page\(([^\n]*)\)/.exec(mainPage)?.[1] ?? '';
   const paper = options.paper ?? (/paper:\s*"([^"]+)"/.exec(pageLine)?.[1] ?? 'a4');
   const pair = /margin:\s*\(\s*x:\s*([\d.]+)cm\s*,\s*y:\s*([\d.]+)cm\s*\)/.exec(pageLine);
-  const marginX = options.marginX ?? (pair ? Number(pair[1]) : 2.5);
-  const marginY = options.marginY ?? (pair ? Number(pair[2]) : 2.5);
+  const detailedExisting = /margin:\s*\(\s*top:\s*([\d.]+)cm\s*,\s*bottom:\s*([\d.]+)cm\s*,\s*left:\s*([\d.]+)cm\s*,\s*right:\s*([\d.]+)cm\s*\)/.exec(pageLine);
+  const marginX = options.marginX ?? (pair ? Number(pair[1]) : detailedExisting ? (Number(detailedExisting[3]) + Number(detailedExisting[4])) / 2 : 2.5);
+  const marginY = options.marginY ?? (pair ? Number(pair[2]) : detailedExisting ? (Number(detailedExisting[1]) + Number(detailedExisting[2])) / 2 : 2.5);
+  // 快速布局只给了 X/Y 时保留页面设置对话框写入的四边独立页边距，避免静默丢失。
+  const keepDetailed = Boolean(detailedExisting) && options.marginX === undefined && options.marginY === undefined;
+  const marginExpr = keepDetailed && detailedExisting
+    ? `margin: (top: ${detailedExisting[1]}cm, bottom: ${detailedExisting[2]}cm, left: ${detailedExisting[3]}cm, right: ${detailedExisting[4]}cm)`
+    : `margin: (x: ${marginX}cm, y: ${marginY}cm)`;
   const columns = Math.max(1, Math.min(4, options.columns ?? Number(/columns:\s*(\d+)/.exec(pageLine)?.[1] ?? 1)));
   const flipped = options.flipped ?? /flipped:\s*true/.test(pageLine);
   const newPage =
     `#set page(paper: "${escapeTypstString(toTypstPaper(paper))}"` +
     (flipped ? ', flipped: true' : '') +
     (columns > 1 ? `, columns: ${columns}` : '') +
-    `, margin: (x: ${marginX}cm, y: ${marginY}cm))`;
+    `, ${marginExpr})`;
 
   const parLine = /#set par\(([^\n]*)\)/.exec(joined)?.[1] ?? '';
   const indentMatch = /first-line-indent:\s*\(\s*amount:\s*([\d.]+)em/.exec(parLine);
@@ -1169,7 +1235,7 @@ export function applyLayoutToPreamble(preamble: string[], options: LayoutOptions
   let replacedPage = false;
   let replacedPar = false;
   for (const line of preamble) {
-    if (/^\s*#set page\(/.test(line)) {
+    if (/^\s*#set page\(/.test(line) && !HF_LINE.test(line)) {
       if (!replacedPage) { out.push(newPage); replacedPage = true; }
       continue;
     }
@@ -1248,4 +1314,479 @@ export function buildSizeOptions(): SizeOption[] {
       pt,
     }));
   return [...zh, ...ptOptions];
+}
+
+/* ============================================================================
+ * v0.1.6：页眉页脚 / 页面设置 / 文本框 / 目录样式 / 样式定义（preamble 往返）
+ * 统一约定：
+ * - 可选偏好的精确往返用 Typst 合法语句 `#let typdoc-xxx = "<json>"`（隐藏 preamble，编译无害）；
+ * - 实际排版效果必须落到真实的 `#set page(...)` 等 Typst 语句。
+ * ========================================================================== */
+
+/** 读取 `#let typdoc-xxx = "<json>"` 标记；无标记或解析失败返回 null。 */
+export function readPreambleMarker(preamble: string[], name: string): unknown | null {
+  const re = new RegExp(`^\\s*#let\\s+${name}\\s*=\\s*"((?:\\\\.|[^"])*)"\\s*$`);
+  for (const line of preamble ?? []) {
+    const m = re.exec(line);
+    if (m) {
+      try {
+        return JSON.parse(unescapeTypstString(m[1]));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+/** 写入/替换/删除 `#let typdoc-xxx = "<json>"` 标记行（value 为 null 时删除）。 */
+export function setPreambleMarker(preamble: string[], name: string, value: unknown | null): string[] {
+  const re = new RegExp(`^\\s*#let\\s+${name}\\s*=`);
+  const filtered = (preamble ?? []).filter((l) => !re.test(l));
+  if (value == null) return filtered;
+  return [...filtered, `#let ${name} = "${escapeTypstString(JSON.stringify(value))}"`];
+}
+
+/* ---------- 纸张 ---------- */
+
+export interface PaperSizeDef {
+  id: string;
+  label: string;
+  /** Typst paper 名；null 表示自定义宽高 */
+  typst: string | null;
+  widthCm: number;
+  heightCm: number;
+}
+
+export const PAPER_SIZES: PaperSizeDef[] = [
+  { id: 'a4', label: 'A4（21 × 29.7 厘米）', typst: 'a4', widthCm: 21, heightCm: 29.7 },
+  { id: 'a5', label: 'A5（14.8 × 21 厘米）', typst: 'a5', widthCm: 14.8, heightCm: 21 },
+  { id: 'b5', label: 'B5（17.6 × 25 厘米）', typst: 'iso-b5', widthCm: 17.6, heightCm: 25 },
+  { id: 'letter', label: 'Letter（21.59 × 27.94 厘米）', typst: 'us-letter', widthCm: 21.59, heightCm: 27.94 },
+  { id: 'legal', label: 'Legal（21.59 × 35.56 厘米）', typst: 'us-legal', widthCm: 21.59, heightCm: 35.56 },
+  { id: 'custom', label: '自定义大小', typst: null, widthCm: 21, heightCm: 29.7 },
+];
+
+/** 归一化纸张 id：兼容旧值 b5/letter/a4 与 Typst 名 iso-b5/us-letter/us-legal。 */
+export function normalizePaperId(paper: unknown): string {
+  const key = String(paper ?? '').trim().toLowerCase();
+  if (key === 'iso-b5') return 'b5';
+  if (key === 'us-letter') return 'letter';
+  if (key === 'us-legal' || key === 'legal') return 'legal';
+  if (key === 'a4' || key === 'a5' || key === 'b5' || key === 'letter') return key;
+  return 'a4';
+}
+
+/* ---------- 文本框（映射 Typst #block 近似） ---------- */
+
+export function serializeTextBox(node: DocNode): string {
+  const text = String(node.attrs?.text ?? '').replace(/\r?\n/g, ' ');
+  const vertical = Boolean(node.attrs?.vertical);
+  // 竖排近似：Typst text 无稳健的 dir 参数，用 rotate(reflow: true) 旋转内容到竖排方向
+  const body = vertical ? `#rotate(90deg, reflow: true)[${escapeTypstText(text)}]` : escapeTypstText(text);
+  const height = vertical ? ', height: 5em' : '';
+  return `#block(width: 100%${height}, inset: 8pt, stroke: 0.5pt + luma(150), radius: 2pt)[${body}]`;
+}
+
+const TEXTBOX_LINE = /^\s*#block\(width:\s*100%(?:,\s*height:\s*([\d.]+)em)?,\s*inset:\s*8pt,\s*stroke:\s*0\.5pt \+ luma\(150\),\s*radius:\s*2pt\)\[(.*)\]\s*$/;
+
+export function parseTypstTextBox(line: string): DocNode | null {
+  const m = TEXTBOX_LINE.exec(line);
+  if (!m) return null;
+  let inner = m[2];
+  const rotated = /^#rotate\(90deg, reflow: true\)\[(.*)\]$/.exec(inner);
+  const vertical = Boolean(rotated);
+  if (rotated) inner = rotated[1];
+  return { type: 'textBox', attrs: { text: unescapeTypstText(inner), vertical, preset: 'simple' } };
+}
+
+/* ---------- 页眉 / 页脚 ---------- */
+
+export type HeaderFooterPreset = 'blank' | 'three-col' | 'border' | 'page-number';
+
+export interface HeaderFooterOptions {
+  preset: HeaderFooterPreset;
+  /** 边线型预设的页眉文字 */
+  headerText: string;
+  /** 空白（三栏）页眉的左/中/右 */
+  headerLeft: string;
+  headerCenter: string;
+  headerRight: string;
+  /** 页脚左侧文字（配合页码使用） */
+  footerText: string;
+  /** 页脚居中显示「第 X 页 / 共 Y 页」（Typst context 计数器） */
+  showPageNumber: boolean;
+  firstPageDifferent: boolean;
+  headerFirst: string;
+  footerFirst: string;
+  oddEvenDifferent: boolean;
+  headerEven: string;
+  footerEven: string;
+  headerDistanceCm: number;
+  footerDistanceCm: number;
+}
+
+export function defaultHeaderFooter(): HeaderFooterOptions {
+  return {
+    preset: 'blank',
+    headerText: '',
+    headerLeft: '',
+    headerCenter: '',
+    headerRight: '',
+    footerText: '',
+    showPageNumber: false,
+    firstPageDifferent: false,
+    headerFirst: '',
+    footerFirst: '',
+    oddEvenDifferent: false,
+    headerEven: '',
+    footerEven: '',
+    headerDistanceCm: 1.25,
+    footerDistanceCm: 1.25,
+  };
+}
+
+const HF_MARKER = 'typdoc-hf';
+const HF_LINE = /^\s*#set page\(header:/;
+
+function hfEscape(value: string): string {
+  return escapeTypstText(value.replace(/\r?\n/g, ' ').trim());
+}
+
+function hfThreeCol(left: string, center: string, right: string): string {
+  return `grid(columns: (1fr, 1fr, 1fr), align(left)[${hfEscape(left)}], align(center)[${hfEscape(center)}], align(right)[${hfEscape(right)}])`;
+}
+
+function hfHeaderNormal(o: HeaderFooterOptions): string {
+  if (o.preset === 'three-col') return hfThreeCol(o.headerLeft, o.headerCenter, o.headerRight);
+  if (o.preset === 'border') {
+    return `block(width: 100%, stroke: (bottom: 0.5pt + luma(150)), inset: (bottom: 4pt))[${hfEscape(o.headerText)}]`;
+  }
+  return `[${hfEscape(o.headerText)}]`;
+}
+
+function hfPageNumber(): string {
+  return '第 #counter(page).display() 页 / 共 #counter(page).final().first() 页';
+}
+
+function hfFooterNormal(o: HeaderFooterOptions): string {
+  const text = o.footerText.trim();
+  const pageNo = o.showPageNumber || o.preset === 'page-number';
+  if (!text && !pageNo) return '[]';
+  if (pageNo && text) return `context [${hfEscape(text)}　${hfPageNumber()}]`;
+  if (pageNo) return `context [${hfPageNumber()}]`;
+  return `[${hfEscape(text)}]`;
+}
+
+function hfHasContent(o: HeaderFooterOptions): boolean {
+  return Boolean(
+    o.headerText.trim() || o.headerLeft.trim() || o.headerCenter.trim() || o.headerRight.trim() ||
+    o.footerText.trim() || o.showPageNumber || o.preset === 'page-number' ||
+    o.firstPageDifferent || o.oddEvenDifferent,
+  );
+}
+
+function wrapBranch(expr: string): string {
+  // Typst 的 if/else 分支为代码表达式时必须用 { ... } 包裹（如 grid(...)/block(...)），内容块 [...] 可直接用。
+  const e = expr.replace(/^context\s+/, '').trim();
+  return e.startsWith('[') ? e : `{ ${e} }`;
+}
+
+/** 生成 `#set page(header: ..., footer: ..., header-ascent: ..., footer-descent: ...)` 单行语句。 */
+export function buildHeaderFooterTypst(o: HeaderFooterOptions): string {
+  const header = hfHeaderNormal(o);
+  const footer = hfFooterNormal(o);
+  let headerExpr = header;
+  let footerExpr = footer;
+  if (o.firstPageDifferent && o.oddEvenDifferent) {
+    headerExpr =
+      `context { let n = counter(page).get().first(); if n == 1 [${hfEscape(o.headerFirst)}] else if calc.odd(n) ${wrapBranch(header)} else [${hfEscape(o.headerEven)}] }`;
+    footerExpr =
+      `context { let n = counter(page).get().first(); if n == 1 [${hfEscape(o.footerFirst)}] else if calc.odd(n) ${wrapBranch(footer)} else [${hfEscape(o.footerEven)}] }`;
+  } else if (o.firstPageDifferent) {
+    headerExpr = `context { if counter(page).get().first() == 1 [${hfEscape(o.headerFirst)}] else ${wrapBranch(header)} }`;
+    footerExpr = `context { if counter(page).get().first() == 1 [${hfEscape(o.footerFirst)}] else ${wrapBranch(footer)} }`;
+  } else if (o.oddEvenDifferent) {
+    headerExpr = `context { if calc.odd(counter(page).get().first()) ${wrapBranch(header)} else [${hfEscape(o.headerEven)}] }`;
+    footerExpr = `context { if calc.odd(counter(page).get().first()) ${wrapBranch(footer)} else [${hfEscape(o.footerEven)}] }`;
+  }
+  return (
+    `#set page(header: ${headerExpr}, footer: ${footerExpr}, ` +
+    `header-ascent: ${o.headerDistanceCm}cm, footer-descent: ${o.footerDistanceCm}cm)`
+  );
+}
+
+/** 应用页眉页脚：替换旧的托管行并写入选项标记；全部为空时移除。 */
+export function applyHeaderFooterToPreamble(preamble: string[], options: HeaderFooterOptions): string[] {
+  const cleaned = (preamble ?? []).filter((l) => !HF_LINE.test(l));
+  const withMarker = setPreambleMarker(cleaned, HF_MARKER, options);
+  if (!hfHasContent(options)) return withMarker;
+  return [...withMarker, buildHeaderFooterTypst(options)];
+}
+
+/** 从 preamble 读取页眉页脚选项：优先选项标记，其次按托管行做基础推断。 */
+export function parseHeaderFooterFromPreamble(preamble: string[]): HeaderFooterOptions {
+  const base = defaultHeaderFooter();
+  const marker = readPreambleMarker(preamble, HF_MARKER);
+  if (marker && typeof marker === 'object') {
+    return { ...base, ...(marker as Partial<HeaderFooterOptions>) };
+  }
+  const line = (preamble ?? []).find((l) => HF_LINE.test(l));
+  if (!line) return base;
+  const next: HeaderFooterOptions = {
+    ...base,
+    showPageNumber: line.includes('counter(page)'),
+    firstPageDifferent: line.includes('== 1'),
+    oddEvenDifferent: line.includes('calc.odd'),
+  };
+  if (line.includes('grid(columns: (1fr, 1fr, 1fr)')) {
+    next.preset = 'three-col';
+    next.headerLeft = /align\(left\)\[((?:\\.|[^\]])*)\]/.exec(line)?.[1]?.replace(/\\(.)/g, '$1') ?? '';
+    next.headerCenter = /align\(center\)\[((?:\\.|[^\]])*)\]/.exec(line)?.[1]?.replace(/\\(.)/g, '$1') ?? '';
+    next.headerRight = /align\(right\)\[((?:\\.|[^\]])*)\]/.exec(line)?.[1]?.replace(/\\(.)/g, '$1') ?? '';
+  } else if (line.includes('stroke: (bottom:')) {
+    next.preset = 'border';
+    next.headerText = /block\([^)]*\)\[((?:\\.|[^\]])*)\]/.exec(line)?.[1]?.replace(/\\(.)/g, '$1') ?? '';
+  }
+  return next;
+}
+
+/* ---------- 页面设置（四页签） ---------- */
+
+export type GutterPosition = 'left' | 'right' | 'top' | 'bottom';
+
+export interface PageSetupOptions {
+  paper: string;
+  customWidthCm: number;
+  customHeightCm: number;
+  orientation: 'portrait' | 'landscape';
+  marginTopCm: number;
+  marginBottomCm: number;
+  marginLeftCm: number;
+  marginRightCm: number;
+  gutterCm: number;
+  gutterPosition: GutterPosition;
+  columns: number;
+  /* 以下为 Typst 无直接对应的偏好项：保存并提示，不假装强制生效 */
+  sectionStart: 'new-page' | 'continuous' | 'odd-page' | 'even-page';
+  cancelEndnotes: boolean;
+  verticalAlign: 'top' | 'center' | 'bottom';
+  lineNumbers: boolean;
+  pageBorders: boolean;
+  textDirection: 'horizontal' | 'vertical';
+  gridType: 'none' | 'lines-only' | 'lines-and-chars' | 'snap-to-chars';
+  linesPerPage: number;
+  charsPerLine: number;
+  gridLinePitchCm: number;
+  charPitchCm: number;
+  charSpacePx: number;
+  lineSpacePx: number;
+  drawingGridHorizontalCm: number;
+  drawingGridVerticalCm: number;
+}
+
+export function defaultPageSetup(): PageSetupOptions {
+  return {
+    paper: 'a4',
+    customWidthCm: 21,
+    customHeightCm: 29.7,
+    orientation: 'portrait',
+    marginTopCm: 2.54,
+    marginBottomCm: 2.54,
+    marginLeftCm: 3.18,
+    marginRightCm: 3.18,
+    gutterCm: 0,
+    gutterPosition: 'left',
+    columns: 1,
+    sectionStart: 'new-page',
+    cancelEndnotes: false,
+    verticalAlign: 'top',
+    lineNumbers: false,
+    pageBorders: false,
+    textDirection: 'horizontal',
+    gridType: 'none',
+    linesPerPage: 42,
+    charsPerLine: 39,
+    gridLinePitchCm: 0.6,
+    charPitchCm: 0.5,
+    charSpacePx: 0,
+    lineSpacePx: 0,
+    drawingGridHorizontalCm: 1,
+    drawingGridVerticalCm: 1,
+  };
+}
+
+const PAGE_SETUP_MARKER = 'typdoc-page-setup';
+
+function fmtCm(value: number): string {
+  const n = Number.isFinite(value) ? Math.max(0, value) : 0;
+  return String(Math.round(n * 100) / 100);
+}
+
+/** 测算含装订线的有效页边距（Typst 无装订线概念，折算进对应侧边距）。 */
+export function effectiveMargins(setup: PageSetupOptions): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
+  const g = Math.max(0, Number(setup.gutterCm) || 0);
+  return {
+    top: Math.max(0, setup.marginTopCm) + (setup.gutterPosition === 'top' ? g : 0),
+    bottom: Math.max(0, setup.marginBottomCm) + (setup.gutterPosition === 'bottom' ? g : 0),
+    left: Math.max(0, setup.marginLeftCm) + (setup.gutterPosition === 'left' ? g : 0),
+    right: Math.max(0, setup.marginRightCm) + (setup.gutterPosition === 'right' ? g : 0),
+  };
+}
+
+/** 页面设置 → 生效的 Typst `#set page(...)` 行（纸张/方向/栏数/四边页边距）。 */
+export function buildPageSetupTypst(setup: PageSetupOptions): string {
+  const size = PAPER_SIZES.find((p) => p.id === setup.paper) ?? PAPER_SIZES[0];
+  const m = effectiveMargins(setup);
+  let sizePart: string;
+  if (setup.paper === 'custom' || !size.typst) {
+    sizePart = `width: ${fmtCm(setup.customWidthCm)}cm, height: ${fmtCm(setup.customHeightCm)}cm`;
+  } else {
+    sizePart = `paper: "${size.typst}"`;
+  }
+  const landscape = setup.orientation === 'landscape';
+  const columns = Math.max(1, Math.min(4, Math.floor(setup.columns) || 1));
+  return (
+    `#set page(${sizePart}` +
+    (landscape ? ', flipped: true' : '') +
+    (columns > 1 ? `, columns: ${columns}` : '') +
+    `, margin: (top: ${fmtCm(m.top)}cm, bottom: ${fmtCm(m.bottom)}cm, left: ${fmtCm(m.left)}cm, right: ${fmtCm(m.right)}cm))`
+  );
+}
+
+/** 应用页面设置：替换主 `#set page(...)` 行（保留页眉页脚托管行），写入偏好标记。 */
+export function applyPageSetupToPreamble(preamble: string[], setup: PageSetupOptions): string[] {
+  const out: string[] = [];
+  let replaced = false;
+  for (const line of preamble ?? []) {
+    if (/^\s*#set page\(/.test(line) && !HF_LINE.test(line)) {
+      if (!replaced) {
+        out.push(buildPageSetupTypst(setup));
+        replaced = true;
+      }
+      continue;
+    }
+    out.push(line);
+  }
+  if (!replaced) out.unshift(buildPageSetupTypst(setup));
+  return setPreambleMarker(out, PAGE_SETUP_MARKER, setup);
+}
+
+/** 解析页面设置：以标记为底，叠加主 `#set page(...)` 行的真实值（外部修改以源码为准）。 */
+export function parsePageSetupFromPreamble(preamble: string[]): PageSetupOptions {
+  const base = defaultPageSetup();
+  const marker = readPreambleMarker(preamble, PAGE_SETUP_MARKER);
+  const hasMarker = Boolean(marker && typeof marker === 'object');
+  const merged: PageSetupOptions = hasMarker
+    ? { ...base, ...(marker as Partial<PageSetupOptions>) }
+    : base;
+  const joined = (preamble ?? []).filter((l) => !HF_LINE.test(l)).join('\n');
+  const pageLine = /#set page\(([^\n]*)\)/.exec(joined)?.[1] ?? '';
+  if (!pageLine) return merged;
+  const paper = /paper:\s*"([^"]+)"/.exec(pageLine)?.[1];
+  const widthCm = /width:\s*([\d.]+)cm/.exec(pageLine)?.[1];
+  const heightCm = /height:\s*([\d.]+)cm/.exec(pageLine)?.[1];
+  if (paper) merged.paper = normalizePaperId(paper);
+  else if (widthCm && heightCm) {
+    merged.paper = 'custom';
+    merged.customWidthCm = Number(widthCm);
+    merged.customHeightCm = Number(heightCm);
+  }
+  merged.orientation = /flipped:\s*true/.test(pageLine) ? 'landscape' : 'portrait';
+  const col = /columns:\s*(\d+)/.exec(pageLine)?.[1];
+  if (col) merged.columns = Math.max(1, Math.min(4, Number(col)));
+  const detailed = /margin:\s*\(\s*top:\s*([\d.]+)cm\s*,\s*bottom:\s*([\d.]+)cm\s*,\s*left:\s*([\d.]+)cm\s*,\s*right:\s*([\d.]+)cm\s*\)/.exec(pageLine);
+  if (detailed) {
+    const fromLine = {
+      top: Number(detailed[1]),
+      bottom: Number(detailed[2]),
+      left: Number(detailed[3]),
+      right: Number(detailed[4]),
+    };
+    if (hasMarker) {
+      // 标记里保存的是不含装订线的原始边距；若源码页边距仍等于「原始+装订线」的折算值则保留原始边距，
+      // 否则说明 page 行被外部改写，以源码为准。
+      const eff = effectiveMargins(merged);
+      const same =
+        Math.abs(eff.top - fromLine.top) < 0.011 &&
+        Math.abs(eff.bottom - fromLine.bottom) < 0.011 &&
+        Math.abs(eff.left - fromLine.left) < 0.011 &&
+        Math.abs(eff.right - fromLine.right) < 0.011;
+      if (!same) {
+        merged.gutterCm = 0;
+        merged.marginTopCm = fromLine.top;
+        merged.marginBottomCm = fromLine.bottom;
+        merged.marginLeftCm = fromLine.left;
+        merged.marginRightCm = fromLine.right;
+      }
+    } else {
+      merged.marginTopCm = fromLine.top;
+      merged.marginBottomCm = fromLine.bottom;
+      merged.marginLeftCm = fromLine.left;
+      merged.marginRightCm = fromLine.right;
+    }
+  } else {
+    const pair = /margin:\s*\(\s*x:\s*([\d.]+)cm\s*,\s*y:\s*([\d.]+)cm\s*\)/.exec(pageLine);
+    const single = /margin:\s*([\d.]+)cm/.exec(pageLine);
+    const mx = pair ? Number(pair[1]) : single ? Number(single[1]) : null;
+    const my = pair ? Number(pair[2]) : single ? Number(single[1]) : null;
+    if (mx != null && my != null) {
+      merged.marginLeftCm = mx;
+      merged.marginRightCm = mx;
+      merged.marginTopCm = my;
+      merged.marginBottomCm = my;
+    }
+  }
+  return merged;
+}
+
+/** 由文档页面设置生成新建文档默认配置补丁（设为默认值）。 */
+export function pageSetupToSettingsPatch(setup: PageSetupOptions): {
+  paper: 'a4' | 'b5' | 'letter';
+  marginX: number;
+  marginY: number;
+} {
+  const id = normalizePaperId(setup.paper);
+  const paper: 'a4' | 'b5' | 'letter' = id === 'b5' ? 'b5' : id === 'letter' ? 'letter' : 'a4';
+  return {
+    paper,
+    marginX: Math.round(((setup.marginLeftCm + setup.marginRightCm) / 2) * 100) / 100,
+    marginY: Math.round(((setup.marginTopCm + setup.marginBottomCm) / 2) * 100) / 100,
+  };
+}
+
+/* ---------- 自定义样式定义（#let typdoc-styles = "<json>"） ---------- */
+
+const STYLES_MARKER = 'typdoc-styles';
+
+export interface SerializedStyleDef {
+  id: string;
+  label: string;
+  group: string;
+  kind: 'paragraph' | 'character' | 'block';
+  headingLevel?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+  sizePt?: number;
+}
+
+export function applyStyleDefsToPreamble(preamble: string[], defs: SerializedStyleDef[]): string[] {
+  return setPreambleMarker(preamble, STYLES_MARKER, defs.length > 0 ? defs : null);
+}
+
+export function parseStyleDefsFromPreamble(preamble: string[]): SerializedStyleDef[] {
+  const marker = readPreambleMarker(preamble, STYLES_MARKER);
+  if (!Array.isArray(marker)) return [];
+  return marker.filter(
+    (d): d is SerializedStyleDef =>
+      Boolean(d) && typeof d === 'object' && typeof (d as SerializedStyleDef).id === 'string' &&
+      typeof (d as SerializedStyleDef).label === 'string',
+  );
 }

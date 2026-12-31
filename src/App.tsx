@@ -597,6 +597,7 @@ export default function App() {
                 onNotify={notify}
                 onOpenBackstage={openBackstage}
                 onStats={setDocStats}
+                onApplySettingsPatch={updateSettings}
               />
             </div>
           )}

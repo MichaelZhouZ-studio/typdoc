@@ -232,6 +232,7 @@
   box-shadow: var(--glass-shadow);
 }
 :root[data-theme^='glass'] .modal,
+:root[data-theme^='glass'] .w-ribbon-menu,
 :root[data-theme^='glass'] .find-panel,
 :root[data-theme^='glass'] .options-shell,
 :root[data-theme^='glass'] .about-shell {

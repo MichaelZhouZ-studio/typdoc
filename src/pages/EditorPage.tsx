@@ -7,6 +7,14 @@ import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
 import { PageRenderLayer } from '../components/PageRenderLayer';
 import { CrossReferenceDialog, HelpDialog, PromptDialog } from '../components/InsertDialogs';
+import {
+  ApplyStylesDialog,
+  CreateStyleDialog,
+  HeaderFooterDialog,
+  PageSetupDialog,
+  TextBoxDialog,
+  TocDialog,
+} from '../components/WordFeatureDialogs';
 import { WordIcon } from '../components/FluentIcons';
 import type { BackstageSection } from '../pages/BackstagePage';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
@@ -22,18 +30,33 @@ import { lineDiff } from '../editor/textDiff';
 import type { DiffLine } from '../editor/textDiff';
 import {
   applyDesignToPreamble,
+  applyHeaderFooterToPreamble,
   applyLayoutToPreamble,
+  applyPageSetupToPreamble,
   applySettingsToPreamble,
+  applyStyleDefsToPreamble,
+  defaultHeaderFooter,
   designFromPreamble,
   documentTypographyFromPreamble,
   hydrateImageNodes,
+  pageSetupToSettingsPatch,
+  parseHeaderFooterFromPreamble,
+  parsePageSetupFromPreamble,
   preambleFromSettings,
   restoreModelFromSidecar,
   sanitizePreambleFonts,
   serializeModelToTypst,
   validateTypstBalance,
 } from '../editor/typstModel';
-import type { DocNode, LayoutOptions } from '../editor/typstModel';
+import type {
+  DocNode,
+  HeaderFooterOptions,
+  HeaderFooterPreset,
+  LayoutOptions,
+  PageSetupOptions,
+} from '../editor/typstModel';
+import { applyStyleToEditor, findStyle, makeCustomStyleId, parseCustomStyles, serializeCustomStyles } from '../editor/styles';
+import type { StyleDef } from '../editor/styles';
 import { parsePageLayout, resolvePaperGeometry } from '../editor/pageGeometry';
 import type { RenderStageMode } from '../editor/pageGeometry';
 import { APP_AUTHOR } from '../services/defaults';
@@ -65,6 +88,8 @@ interface EditorPageProps {
   onNotify: (message: string) => void;
   onOpenBackstage: (section: BackstageSection) => void;
   onStats?: (stats: { pageCount: number; wordCount: number }) => void;
+  /** v0.1.6：页面设置「设为默认值」回写新建文档默认配置（paper / marginX / marginY）。 */
+  onApplySettingsPatch?: (patch: Partial<Settings>) => void;
 }
 
 function walkText(node: JSONContent, fn: (text: string, marks: { type: string; attrs?: Record<string, unknown> }[]) => void) {
@@ -98,6 +123,7 @@ export function EditorPage({
   onNotify,
   onOpenBackstage,
   onStats,
+  onApplySettingsPatch,
 }: EditorPageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -170,7 +196,8 @@ export function EditorPage({
   const [renderElapsedMs, setRenderElapsedMs] = useState(0);
   const [renderTruncated, setRenderTruncated] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
-  const [dialog, setDialog] = useState<null | 'link' | 'math' | 'footnote' | 'caption' | 'crossref' | 'bibliography' | 'help' | 'shortcuts'>(null);
+  const [dialog, setDialog] = useState<null | 'link' | 'math' | 'footnote' | 'caption' | 'crossref' | 'bibliography' | 'help' | 'shortcuts' | 'style-create' | 'styles-apply' | 'headerfooter' | 'textbox' | 'pagesetup' | 'toc-custom'>(null);
+  const [editingTextBox, setEditingTextBox] = useState<{ pos: number; text: string; vertical: boolean } | null>(null);
   const [shortcuts, setShortcuts] = useState<ShortcutItem[]>([]);
   const canvasScrollRef = useRef<HTMLDivElement>(null);
   const [commentDraft, setCommentDraft] = useState<{ id: string; quote: string; body: string } | null>(null);
@@ -219,7 +246,7 @@ export function EditorPage({
 
   // 文档默认字体/字号变化时同步选区兜底显示
   useEffect(() => {
-    setSelection(computeSelectionState(editorRef.current, docTypography));
+    setSelection(computeSelectionState(editorRef.current, docTypography, customStylesRef.current));
   }, [docTypography]);
 
   const pageLayout = useMemo(() => parsePageLayout(preamble), [preamble]);
@@ -228,6 +255,11 @@ export function EditorPage({
     [renderPages, pageLayout, pageCount],
   );
   const designId = useMemo(() => designFromPreamble(preamble), [preamble]);
+  const customStyles = useMemo<StyleDef[]>(() => parseCustomStyles(preamble), [preamble]);
+  const customStylesRef = useRef<StyleDef[]>([]);
+  customStylesRef.current = customStyles;
+  const headerFooter = useMemo<HeaderFooterOptions>(() => parseHeaderFooterFromPreamble(preamble), [preamble]);
+  const pageSetup = useMemo<PageSetupOptions>(() => parsePageSetupFromPreamble(preamble), [preamble]);
 
   const sidecar = useCallback((): SidecarData | null => {
     if (comments.length === 0 && suggestions.length === 0 && mode === 'edit' && !editorRef.current) return null;
@@ -380,6 +412,11 @@ export function EditorPage({
       onPasteImage: (file) => {
         void handlePasteImage(file);
       },
+      onEditTextBox: (info) => {
+        if (mode === 'view') return;
+        setEditingTextBox(info);
+        setDialog('textbox');
+      },
       onTransaction: (transaction) => {
         // 单一审阅状态源：每次文档变化都从编辑器中的 typdocSuggestion 标记实时派生修订列表，
         // 不再依赖 transaction meta（TipTap 的 onTransaction 只收到原始事务，读不到插件追加事务的 meta）。
@@ -399,13 +436,13 @@ export function EditorPage({
           setEditorTick((n) => n + 1);
         }
         const instance = editorRef.current;
-        if (instance) setSelection(computeSelectionState(instance, typographyRef.current));
+        if (instance) setSelection(computeSelectionState(instance, typographyRef.current, customStylesRef.current));
       },
     });
     editorRef.current = editor;
     setEditorInstance(editor);
     seenRevisionRef.current = new Set();
-    setSelection(computeSelectionState(editor, typographyRef.current));
+    setSelection(computeSelectionState(editor, typographyRef.current, customStylesRef.current));
     setEditorTick((n) => n + 1);
     return () => {
       editor.destroy();
@@ -1034,6 +1071,8 @@ export function EditorPage({
     onNotify('已更新布局设置（#set page / #set par）');
   }, [onNotify]);
 
+  /* ---------- v0.1.6：样式库 / 页眉页脚 / 文本框 / 页面设置 / 目录 ---------- */
+
   const insertBlockNode = useCallback((node: Record<string, unknown>, message: string) => {
     const editor = editorRef.current;
     if (!editor || mode === 'view') return;
@@ -1043,6 +1082,166 @@ export function EditorPage({
     setEditorTick((n) => n + 1);
     onNotify(message);
   }, [mode, onNotify]);
+
+  const touchDocument = useCallback(() => {
+    setDirty(true);
+    setSaveStatus('未保存');
+    setEditorTick((n) => n + 1);
+  }, []);
+
+  const applyStyle = useCallback(
+    (id: string) => {
+      const editor = editorRef.current;
+      if (!editor || mode === 'view') return;
+      const style = findStyle(id, customStylesRef.current);
+      if (!style) return;
+      applyStyleToEditor(editor, style);
+      touchDocument();
+      onNotify(`已应用样式：${style.label}`);
+    },
+    [mode, onNotify, touchDocument],
+  );
+
+  const createCustomStyle = useCallback(
+    (style: StyleDef) => {
+      const created: StyleDef = { ...style, id: makeCustomStyleId(), builtin: false };
+      setPreamble((prev) => applyStyleDefsToPreamble(prev, serializeCustomStyles([...customStylesRef.current, created])));
+      setDialog(null);
+      setEditorTick((n) => n + 1);
+      onNotify(`已创建样式「${created.label}」并写入文档样式定义（可随 .typ/.typz 保存）`);
+    },
+    [onNotify],
+  );
+
+  const updateHeaderFooter = useCallback(
+    (next: HeaderFooterOptions, message: string) => {
+      setPreamble((prev) => applyHeaderFooterToPreamble(prev, next));
+      touchDocument();
+      onNotify(message);
+    },
+    [onNotify, touchDocument],
+  );
+
+  const applyHeaderFooterPreset = useCallback(
+    (preset: HeaderFooterPreset) => {
+      const base = defaultHeaderFooter();
+      const next: HeaderFooterOptions =
+        preset === 'three-col'
+          ? { ...base, preset, headerLeft: '页眉左侧', headerCenter: '文档标题', headerRight: '页眉右侧' }
+          : preset === 'border'
+            ? { ...base, preset, headerText: '文档标题' }
+            : preset === 'page-number'
+              ? { ...base, preset, showPageNumber: true }
+              : { ...base, preset: 'blank' };
+      updateHeaderFooter(
+        next,
+        preset === 'blank'
+          ? '已应用页眉/页脚预设：空白（移除页眉页脚）'
+          : `已应用页眉/页脚预设（写入 #set page(header/footer)）：${preset === 'three-col' ? '空白（三栏）' : preset === 'border' ? '边线型' : '简单编号 / 页码'}`,
+      );
+    },
+    [updateHeaderFooter],
+  );
+
+  const insertTextBox = useCallback(
+    (vertical: boolean) => {
+      insertBlockNode(
+        { type: 'textBox', attrs: { text: vertical ? '竖排文本' : '输入文本', vertical, preset: 'simple' } },
+        `已插入${vertical ? '竖排' : '横排'}文本框（映射 Typst #block；双击可编辑）`,
+      );
+    },
+    [insertBlockNode],
+  );
+
+  const saveTextBox = useCallback(
+    (value: { text: string; vertical: boolean }) => {
+      const editor = editorRef.current;
+      const target = editingTextBox;
+      if (editor && target) {
+        editor.chain().focus().setNodeSelection(target.pos).updateAttributes('textBox', { text: value.text, vertical: value.vertical }).run();
+        setSelection(computeSelectionState(editor, typographyRef.current, customStylesRef.current));
+        touchDocument();
+        onNotify('文本框已更新');
+      } else if (editor && !target) {
+        insertBlockNode({ type: 'textBox', attrs: { text: value.text, vertical: value.vertical, preset: 'simple' } }, '已插入文本框（映射 Typst #block）');
+      }
+      setEditingTextBox(null);
+      setDialog(null);
+    },
+    [editingTextBox, insertBlockNode, onNotify, touchDocument],
+  );
+
+  const applyPageSetup = useCallback(
+    (setup: PageSetupOptions) => {
+      setPreamble((prev) => applyPageSetupToPreamble(prev, setup));
+      setDialog(null);
+      touchDocument();
+      onNotify('已应用页面设置（#set page 纸张/方向/栏数/四边页边距；网格等偏好已保存）');
+    },
+    [onNotify, touchDocument],
+  );
+
+  const setDefaultFromPageSetup = useCallback(
+    (setup: PageSetupOptions) => {
+      const patch = pageSetupToSettingsPatch(setup);
+      onApplySettingsPatch?.({ paper: patch.paper, marginX: patch.marginX, marginY: patch.marginY });
+      if (!onApplySettingsPatch) {
+        setPreamble((prev) => applyPageSetupToPreamble(prev, setup));
+        touchDocument();
+      }
+      setDialog(null);
+      onNotify(`已设为新建文档默认值：${patch.paper.toUpperCase()}，页边距 ${patch.marginX}cm / ${patch.marginY}cm`);
+    },
+    [onApplySettingsPatch, onNotify, touchDocument],
+  );
+
+  const insertTocStyle = useCallback(
+    (preset: 'auto1' | 'auto2' | 'custom') => {
+      if (preset === 'auto1') {
+        insertBlockNode({ type: 'tocBlock', attrs: { title: '目录', depth: 3, indent: 'auto' } }, '已插入自动目录 1（#outline(title: [目录], depth: 3, indent: auto)）');
+      } else if (preset === 'auto2') {
+        insertBlockNode({ type: 'tocBlock', attrs: { hideTitle: true, depth: 2, indent: '1em' } }, '已插入自动目录 2（#outline(title: none, depth: 2, indent: 1em)）');
+      } else {
+        setDialog('toc-custom');
+      }
+    },
+    [insertBlockNode],
+  );
+
+  const removeToc = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor || mode === 'view') return;
+    const positions: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'tocBlock') positions.push(pos);
+      return true;
+    });
+    if (positions.length === 0) {
+      onNotify('当前文档没有目录');
+      return;
+    }
+    const tr = editor.state.tr;
+    for (const pos of positions.reverse()) {
+      const node = tr.doc.nodeAt(pos);
+      if (node) tr.delete(pos, pos + node.nodeSize);
+    }
+    editor.view.dispatch(tr);
+    touchDocument();
+    onNotify(`已删除 ${positions.length} 个目录`);
+  }, [mode, onNotify, touchDocument]);
+
+  const collapseFigures = useCallback(() => {
+    const json = editorRef.current?.getJSON();
+    const out: { target: string; label: string }[] = [];
+    const walk = (n: JSONContent) => {
+      if (n.type === 'image' && typeof n.attrs?.caption === 'string' && n.attrs.caption.trim()) {
+        out.push({ target: `fig-${out.length + 1}`, label: `图 ${out.length + 1} · ${n.attrs.caption.trim()}` });
+      }
+      for (const c of n.content ?? []) walk(c);
+    };
+    if (json) walk(json as JSONContent);
+    return out;
+  }, []);
 
   const applyImageWidth = useCallback((width: string | null) => {
     const editor = editorRef.current;
@@ -1159,6 +1358,18 @@ export function EditorPage({
         onOpenShortcuts={() => setDialog('shortcuts')}
         onOpenDocs={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc#readme').catch(() => onNotify('无法打开外部浏览器'))}
         onOpenFeedback={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc/issues').catch(() => onNotify('无法打开外部浏览器'))}
+        customStyles={customStyles}
+        onApplyStyle={applyStyle}
+        onOpenCreateStyle={() => setDialog('style-create')}
+        onOpenApplyStyles={() => setDialog('styles-apply')}
+        headerFooter={headerFooter}
+        onApplyHeaderFooterPreset={applyHeaderFooterPreset}
+        onOpenHeaderFooterEdit={() => setDialog('headerfooter')}
+        onRemoveHeaderFooter={() => updateHeaderFooter({ ...defaultHeaderFooter() }, '已删除页眉和页脚')}
+        onInsertTextBox={insertTextBox}
+        onOpenPageSetup={() => setDialog('pagesetup')}
+        onInsertTocStyle={insertTocStyle}
+        onRemoveToc={removeToc}
       />
 
       {mode === 'review' && showTrackBar && (
@@ -1475,9 +1686,71 @@ export function EditorPage({
       {dialog === 'crossref' && (
         <CrossReferenceDialog
           headings={headings}
-          onInsert={(target, label) => {
+          figures={collapseFigures()}
+          onInsert={(target, label, options) => {
             setDialog(null);
-            insertBlockNode({ type: 'typstRef', attrs: { target, label } }, `已插入交叉引用 → ${label}（@${target}）`);
+            insertBlockNode(
+              { type: 'typstRef', attrs: { target, label, prefix: options.prefix, separator: options.separator } },
+              `已插入交叉引用 → ${label}（${options.prefix}@${target}）`,
+            );
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === 'style-create' && (
+        <CreateStyleDialog onSave={createCustomStyle} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'styles-apply' && (
+        <ApplyStylesDialog
+          styles={customStyles}
+          current={selection.style}
+          onApply={applyStyle}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'headerfooter' && (
+        <HeaderFooterDialog
+          initial={headerFooter}
+          onSave={(options) => {
+            setDialog(null);
+            updateHeaderFooter(options, '已更新页眉和页脚（#set page(header/footer)，保存后重开生效）');
+          }}
+          onRemove={() => {
+            setDialog(null);
+            updateHeaderFooter(
+              { ...defaultHeaderFooter(), headerDistanceCm: headerFooter.headerDistanceCm, footerDistanceCm: headerFooter.footerDistanceCm },
+              '已删除页眉和页脚',
+            );
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'textbox' && (
+        <TextBoxDialog
+          title={editingTextBox ? '编辑文本框' : '插入文本框'}
+          initial={editingTextBox ? { text: editingTextBox.text, vertical: editingTextBox.vertical } : { text: '', vertical: false }}
+          onSave={saveTextBox}
+          onClose={() => { setEditingTextBox(null); setDialog(null); }}
+        />
+      )}
+      {dialog === 'pagesetup' && (
+        <PageSetupDialog
+          initial={pageSetup}
+          onApply={applyPageSetup}
+          onSetDefault={setDefaultFromPageSetup}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'toc-custom' && (
+        <TocDialog
+          initial={{ title: '目录', depth: 3, indent: 'auto' }}
+          onSave={(value) => {
+            setDialog(null);
+            insertBlockNode(
+              { type: 'tocBlock', attrs: { title: value.title, depth: value.depth, indent: value.indent } },
+              `已插入自定义目录（#outline(title: [${value.title}], depth: ${value.depth}, indent: ${value.indent})）`,
+            );
           }}
           onClose={() => setDialog(null)}
         />

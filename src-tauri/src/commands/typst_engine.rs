@@ -518,6 +518,86 @@ mod tests {
     }
 
     #[test]
+    fn v016_header_footer_textbox_styles_compile() {
+        use base64::Engine;
+        // v0.1.6 新增 Typst 映射必须能通过真实编译：页眉页脚（含上下文条件）、文本框、目录属性、图表题注标签、四边页边距、样式 marker
+        let dir = std::env::temp_dir().join(format!("typdoc-v016-features-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPjPAAACAwEAKOj8bQAAAABJRU5ErkJggg==")
+            .unwrap();
+        std::fs::write(dir.join("assets/a.png"), png).unwrap();
+        let base = crate::commands::settings::default_typst_source("v016", &Settings::default());
+
+        // 1. 三栏页眉 + 页码页脚 + let 标记
+        let three_col = format!(
+            "{base}\n\
+             #let typdoc-hf = \"{{\\\"preset\\\":\\\"three-col\\\"}}\"\n\
+             #set page(header: grid(columns: (1fr, 1fr, 1fr), align(left)[左], align(center)[中], align(right)[右]), footer: context [第 #counter(page).display() 页 / 共 #counter(page).final().first() 页], header-ascent: 1.25cm, footer-descent: 1.25cm)\n\
+             #let typdoc-styles = \"[{{\\\"id\\\":\\\"custom-demo\\\"}}]\"\n\n\
+             = 页眉页脚\n\n正文。\n"
+        );
+        assert!(
+            validate_compile(&three_col, None).is_ok(),
+            "三栏页眉 + 页码页脚编译失败: {:?}",
+            validate_compile(&three_col, None).err()
+        );
+
+        // 2. 边线型页眉 + 首页不同 + 奇偶页不同（context 条件 + calc.odd；代码分支用 { } 包裹）
+        let context_hf = format!(
+            "{base}\n\
+             #set page(header: context {{ let n = counter(page).get().first(); if n == 1 [首页] else if calc.odd(n) {{ block(width: 100%, stroke: (bottom: 0.5pt + luma(150)), inset: (bottom: 4pt))[标题] }} else [偶] }}, footer: context {{ if counter(page).get().first() == 1 [] else [第 #counter(page).display() 页] }}, header-ascent: 1.25cm, footer-descent: 1.25cm)\n\n\
+             = 条件页眉\n\n第一页。\n\n#pagebreak()\n\n第二页。\n\n#pagebreak()\n\n第三页。\n"
+        );
+        assert!(
+            validate_compile(&context_hf, None).is_ok(),
+            "首页不同 + 奇偶页不同 context 页眉编译失败: {:?}",
+            validate_compile(&context_hf, None).err()
+        );
+
+        // 3. 文本框（横排 / 竖排 dir: ttb）
+        let textbox = format!(
+            "{base}\n\
+             #set page(paper: \"iso-b5\", flipped: true, columns: 2, margin: (top: 2cm, bottom: 2.5cm, left: 4cm, right: 2cm))\n\n\
+             #block(width: 100%, inset: 8pt, stroke: 0.5pt + luma(150), radius: 2pt)[横排 文本]\n\n\
+             #block(width: 100%, height: 5em, inset: 8pt, stroke: 0.5pt + luma(150), radius: 2pt)[#rotate(90deg, reflow: true)[竖排]]\n\n正文。\n"
+        );
+        assert!(
+            validate_compile(&textbox, None).is_ok(),
+            "文本框 + 四边页边距 + 分栏编译失败: {:?}",
+            validate_compile(&textbox, None).err()
+        );
+
+        // 4. 目录属性 + 图表题注标签 + 引用 + 标题编号
+        let toc_fig = format!(
+            "{base}\n\
+             #set heading(numbering: \"1.\")\n\
+             #outline(title: [目录], depth: 3, indent: auto)\n\
+             #outline(title: none, depth: 2, indent: 1em)\n\n\
+             = 章 <h-1>\n\n见 @fig-1 与 @h-1，图表见下@fig-1。\n\n\
+             #figure(image(\"assets/a.png\", width: 50%), caption: [示意图]) <fig-1>\n"
+        );
+        assert!(
+            validate_compile(&toc_fig, Some(dir.clone())).is_ok(),
+            "目录属性 + 图表标签引用编译失败: {:?}",
+            validate_compile(&toc_fig, Some(dir.clone())).err()
+        );
+
+        // 5. 自定义纸张宽高（无 paper）
+        let custom_size = format!(
+            "{base}\n\
+             #set page(width: 18cm, height: 26cm, margin: (top: 2cm, bottom: 2cm, left: 2cm, right: 2cm))\n\n自定义纸张。\n"
+        );
+        assert!(
+            validate_compile(&custom_size, None).is_ok(),
+            "自定义纸张宽高编译失败: {:?}",
+            validate_compile(&custom_size, None).err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn save_validation_rejects_unclosed_delimiter_and_accepts_default() {
         let good = crate::commands::settings::default_typst_source("校验测试", &Settings::default());
         assert!(validate_compile(&good, None).is_ok(), "默认文档应通过保存前编译校验");

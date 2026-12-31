@@ -1,7 +1,9 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/core';
 import { buildSizeOptions, DESIGN_PRESETS } from '../editor/typstModel';
-import type { LayoutOptions } from '../editor/typstModel';
+import type { HeaderFooterOptions, HeaderFooterPreset, LayoutOptions } from '../editor/typstModel';
+import { allStyles, findStyle } from '../editor/styles';
+import type { StyleDef } from '../editor/styles';
 import type { RenderStageMode } from '../editor/pageGeometry';
 import { buildFontChoices, resolveFontFamily } from '../services/fonts';
 import type { SelectionState } from '../editor/selection';
@@ -77,6 +79,19 @@ interface RibbonProps {
   onOpenShortcuts: () => void;
   onOpenFeedback: () => void;
   onOpenDocs: () => void;
+  /** v0.1.6 截图 UI 复刻：样式库 / 页眉页脚 / 文本框 / 页面设置 / 目录 */
+  customStyles: StyleDef[];
+  onApplyStyle: (id: string) => void;
+  onOpenCreateStyle: () => void;
+  onOpenApplyStyles: () => void;
+  headerFooter: HeaderFooterOptions;
+  onApplyHeaderFooterPreset: (preset: HeaderFooterPreset) => void;
+  onOpenHeaderFooterEdit: () => void;
+  onRemoveHeaderFooter: () => void;
+  onInsertTextBox: (vertical: boolean) => void;
+  onOpenPageSetup: () => void;
+  onInsertTocStyle: (preset: 'auto1' | 'auto2' | 'custom') => void;
+  onRemoveToc: () => void;
 }
 
 const SIZE_OPTIONS = buildSizeOptions();
@@ -93,13 +108,26 @@ const TABS: { key: RibbonTab; label: string }[] = [
   { key: 'help', label: '帮助' },
 ];
 
-const STYLES: { label: string; className: string; shortcut?: string; disabled?: boolean; hint?: string; apply: (c: NonNullable<ReturnType<Editor['chain']>>) => void }[] = [
-  { label: '正文', className: 'style-body', shortcut: 'Ctrl+Shift+N', apply: (c) => c.setParagraph().run() },
-  { label: '无间隔', className: 'style-no-spacing', disabled: true, hint: '尚未实现：无间隔样式', apply: (c) => c.setParagraph().run() },
-  { label: '标题 1', className: 'style-h1', shortcut: 'Ctrl+1', apply: (c) => c.setHeading({ level: 1 }).run() },
-  { label: '标题 2', className: 'style-h2', shortcut: 'Ctrl+2', apply: (c) => c.setHeading({ level: 2 }).run() },
-  { label: '标题 3', className: 'style-title', shortcut: 'Ctrl+3', apply: (c) => c.setHeading({ level: 3 }).run() },
-  { label: '副标题', className: 'style-subtitle', disabled: true, hint: '尚未实现：副标题样式', apply: (c) => c.setHeading({ level: 2 }).run() },
+const HEADER_PRESETS: { key: string; label: string; implemented: boolean; preset?: HeaderFooterPreset }[] = [
+  { key: 'blank', label: '空白', implemented: true, preset: 'blank' },
+  { key: 'three-col', label: '空白（三栏）', implemented: true, preset: 'three-col' },
+  { key: 'border', label: '边线型', implemented: true, preset: 'border' },
+  { key: 'page-number', label: '简单编号', implemented: true, preset: 'page-number' },
+  { key: 'austin', label: '奥斯汀', implemented: false },
+  { key: 'filigree', label: '花丝', implemented: false },
+  { key: 'retro', label: '怀旧', implemented: false },
+];
+
+const TEXTBOX_PRESETS: { key: string; label: string; implemented: boolean; vertical?: boolean }[] = [
+  { key: 'simple', label: '简单文本框', implemented: true },
+  { key: 'horizontal', label: '横排文本框', implemented: true },
+  { key: 'vertical', label: '竖排文本框', implemented: true, vertical: true },
+  { key: 'austin', label: '奥斯汀提要栏 / 引言', implemented: false },
+  { key: 'sidebar-line', label: '边线型提要栏 / 引述', implemented: false },
+  { key: 'filigree', label: '花丝提要栏 / 引言', implemented: false },
+  { key: 'retro', label: '怀旧型提要栏 / 引言', implemented: false },
+  { key: 'intense', label: '积分提要栏 / 引言', implemented: false },
+  { key: 'basic', label: '基本型提要栏', implemented: false },
 ];
 
 function WIconButton({
@@ -159,6 +187,19 @@ export function Ribbon(props: RibbonProps) {
   const chain = () => editor?.chain().focus();
   const [formatPainter, setFormatPainter] = useState(false);
   const paintedMarks = useRef<readonly { type: string; attrs: Record<string, unknown> }[]>([]);
+  const [openMenu, setOpenMenu] = useState<null | 'styles' | 'header' | 'textbox' | 'toc'>(null);
+  const toggleMenu = (key: NonNullable<typeof openMenu>) => setOpenMenu((cur) => (cur === key ? null : key));
+  const closeMenu = () => setOpenMenu(null);
+  const customStyleList = props.customStyles ?? [];
+  const styleCatalog = allStyles(customStyleList);
+  const mainStyleCards: { id: string; className: string }[] = [
+    { id: 'body', className: 'style-body' },
+    { id: 'no-spacing', className: 'style-no-spacing' },
+    { id: 'h1', className: 'style-h1' },
+    { id: 'h2', className: 'style-h2' },
+    { id: 'title', className: 'style-title' },
+    { id: 'subtitle', className: 'style-subtitle' },
+  ];
 
   // 字体下拉只列真实安装字体 + 当前值；不再硬编码本机可能不存在的 Noto Serif CJK SC。
   const fontChoices = buildFontChoices(selection.font, props.fonts);
@@ -259,6 +300,7 @@ export function Ribbon(props: RibbonProps) {
 
   return (
     <>
+      {openMenu && <div className="w-menu-scrim" aria-hidden="true" onClick={closeMenu} />}
       <div className="w-tab-row" data-tauri-no-drag>
         <button
           type="button"
@@ -383,34 +425,106 @@ export function Ribbon(props: RibbonProps) {
               </div>
             </WGroup>
 
-            <div className="w-ribbon-group">
+            <div className="w-ribbon-group w-style-group">
               <div className="w-ribbon-group-body w-style-gallery-wrap">
                 <div className="w-style-gallery">
-                  {STYLES.map((s) => (
-                    <button
-                      key={s.label}
-                      type="button"
-                      className={`w-style-card ${s.className}${selection.style === s.label ? ' active' : ''}`}
-                      disabled={readonly || Boolean(s.disabled)}
-                      title={s.disabled ? s.hint ?? `尚未实现：${s.label}` : s.shortcut ? `${s.label} (${s.shortcut})` : s.label}
-                      onClick={() => {
-                        const c = chain();
-                        if (c) s.apply(c);
-                      }}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
+                  {mainStyleCards.map((card) => {
+                    const style = findStyle(card.id, customStyleList);
+                    if (!style) return null;
+                    return (
+                      <button
+                        key={style.id}
+                        type="button"
+                        className={`w-style-card ${card.className}${selection.style === style.label ? ' active' : ''}`}
+                        disabled={readonly}
+                        title={style.description ? `${style.label}：${style.description}` : style.label}
+                        onClick={() => props.onApplyStyle(style.id)}
+                      >
+                        {style.label}
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="w-style-gallery-nav">
-                  <WordIcon name="chevronUp" size={12} />
-                  <WordIcon name="chevronDown" size={12} />
-                  <WordIcon name="chevronRight" size={12} />
+                  <button
+                    type="button"
+                    className="w-style-expand"
+                    title="展开样式库（更多样式 / 创建样式 / 清除格式 / 应用样式）"
+                    aria-label="展开样式库"
+                    aria-expanded={openMenu === 'styles'}
+                    onClick={() => toggleMenu('styles')}
+                  >
+                    <WordIcon name="chevronDown" size={12} />
+                  </button>
+                  <button type="button" className="w-style-expand" title="滚动样式库" disabled onClick={() => {}}>
+                    <WordIcon name="chevronRight" size={12} />
+                  </button>
                 </div>
+                {openMenu === 'styles' && (
+                  <div className="w-ribbon-menu w-style-menu" role="menu" aria-label="样式库展开菜单">
+                    {(['emphasis', 'reference'] as const).map((group) => (
+                      <div key={group} className="w-menu-section">
+                        {group === 'emphasis' ? (
+                          <div className="w-menu-title">强调与引用</div>
+                        ) : (
+                          <div className="w-menu-title">参考与列表</div>
+                        )}
+                        <div className="w-menu-grid">
+                          {styleCatalog
+                            .filter((s) => s.group === group)
+                            .map((s) => (
+                              <button
+                                key={s.id}
+                                type="button"
+                                role="menuitem"
+                                className={`w-menu-style-item style-${s.id}${selection.style === s.label ? ' active' : ''}`}
+                                disabled={readonly}
+                                title={s.description ?? s.label}
+                                onClick={() => {
+                                  props.onApplyStyle(s.id);
+                                  closeMenu();
+                                }}
+                              >
+                                {s.label}
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="w-menu-footer">
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onOpenCreateStyle(); }}>
+                        创建样式(S)…
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={readonly}
+                        onClick={() => {
+                          closeMenu();
+                          chain()?.unsetAllMarks().unsetBlockquote().run();
+                          props.onNotify('已清除字符格式');
+                        }}
+                      >
+                        清除格式(C)
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => { closeMenu(); props.onOpenApplyStyles(); }}>
+                        应用样式(A)…
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="w-ribbon-group-footer">
                 <span>样式</span>
-                <WordIcon name="launcher" size={10} />
+                <button
+                  type="button"
+                  className="w-launcher-btn"
+                  title="打开样式窗格（应用样式）"
+                  aria-label="打开样式窗格"
+                  onClick={props.onOpenApplyStyles}
+                >
+                  <WordIcon name="launcher" size={10} />
+                </button>
               </div>
             </div>
 
@@ -448,9 +562,157 @@ export function Ribbon(props: RibbonProps) {
                 <WIconButton icon="arrowRight" label="交叉引用" title="插入对标题的交叉引用（@h-N）" disabled={readonly} onClick={props.onInsertCrossRef} small />
               </div>
             </WGroup>
+            <WGroup name="页眉和页脚">
+              <div className="w-insert-row w-dropdown-anchor">
+                <button
+                  type="button"
+                  className="w-dropdown-btn"
+                  aria-label="页眉和页脚"
+                  title="页眉和页脚预设（映射 Typst #set page(header:, footer:)）"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === 'header'}
+                  disabled={readonly}
+                  onClick={() => toggleMenu('header')}
+                >
+                  <WordIcon name="document" size={18} />
+                  <span>页眉和页脚</span>
+                  <WordIcon name="chevronDown" size={10} />
+                </button>
+                {openMenu === 'header' && (
+                  <div className="w-ribbon-menu w-header-menu" role="menu" aria-label="页眉和页脚预设">
+                    <div className="w-menu-title">内置预设（点击应用到整篇文档）</div>
+                    <div className="w-preset-grid">
+                      {HEADER_PRESETS.map((p) => (
+                        <button
+                          key={p.key}
+                          type="button"
+                          role="menuitem"
+                          className={`w-preset-tile hf-thumb-${p.key}${p.implemented && props.headerFooter?.preset === p.preset ? ' active' : ''}`}
+                          disabled={!p.implemented || readonly}
+                          title={p.implemented ? `应用页眉/页脚预设：${p.label}` : `尚未实现：${p.label}（可按规格后续版本补充）`}
+                          onClick={() => {
+                            props.onApplyHeaderFooterPreset(p.preset as HeaderFooterPreset);
+                            closeMenu();
+                          }}
+                        >
+                          <span className="w-preset-thumb" aria-hidden="true" />
+                          <span className="w-preset-label">{p.label}</span>
+                          {!p.implemented && <span className="w-preset-tag">暂未实现</span>}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="w-menu-footer w-menu-footer-col">
+                      <button type="button" role="menuitem" disabled title="尚未实现：Office.com 在线模板（TypDoc 完全本地运行）">
+                        Office.com 其他页眉/页脚（尚未实现）
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onOpenHeaderFooterEdit(); }}>
+                        编辑页眉/页脚…
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onRemoveHeaderFooter(); }}>
+                        删除页眉/页脚
+                      </button>
+                      <button type="button" role="menuitem" disabled title="尚未实现：保存到页眉库（样式包模块后续版本提供）">
+                        保存到页眉库（尚未实现）
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </WGroup>
+            <WGroup name="文本">
+              <div className="w-insert-row w-dropdown-anchor">
+                <button
+                  type="button"
+                  className="w-dropdown-btn"
+                  aria-label="文本框"
+                  title="文本框（映射 Typst #block 近似：横排 / 竖排）"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === 'textbox'}
+                  disabled={readonly}
+                  onClick={() => toggleMenu('textbox')}
+                >
+                  <WordIcon name="edit" size={18} />
+                  <span>文本框</span>
+                  <WordIcon name="chevronDown" size={10} />
+                </button>
+                {openMenu === 'textbox' && (
+                  <div className="w-ribbon-menu w-textbox-menu" role="menu" aria-label="文本框预设">
+                    <div className="w-menu-title">内置样式</div>
+                    <div className="w-preset-grid">
+                      {TEXTBOX_PRESETS.map((p) => (
+                        <button
+                          key={p.key}
+                          type="button"
+                          role="menuitem"
+                          className="w-preset-tile tb-thumb-card"
+                          disabled={!p.implemented || readonly}
+                          title={p.implemented ? `插入${p.label}（映射 Typst #block）` : `暂未实现：${p.label}（仅展示缩略图）`}
+                          onClick={() => {
+                            props.onInsertTextBox(Boolean(p.vertical));
+                            closeMenu();
+                          }}
+                        >
+                          <span className="w-preset-thumb" aria-hidden="true" />
+                          <span className="w-preset-label">{p.label}</span>
+                          {!p.implemented && <span className="w-preset-tag">暂未实现</span>}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="w-menu-footer w-menu-footer-col">
+                      <button type="button" role="menuitem" disabled title="尚未实现：其他文本框（在线模板）">
+                        其他文本框（尚未实现）
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { props.onInsertTextBox(false); closeMenu(); }}>
+                        绘制横排文本框
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { props.onInsertTextBox(true); closeMenu(); }}>
+                        绘制竖排文本框
+                      </button>
+                      <button type="button" role="menuitem" disabled title="尚未实现：保存到文本框库（样式包模块后续版本提供）">
+                        保存到文本框库（尚未实现）
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </WGroup>
             <WGroup name="页面与引用">
-              <div className="w-insert-row">
-                <WIconButton icon="table" label="目录" title="插入自动目录（#outline）" disabled={readonly} onClick={props.onInsertToc} small />
+              <div className="w-insert-row w-dropdown-anchor">
+                <button
+                  type="button"
+                  className="w-dropdown-btn"
+                  aria-label="目录"
+                  title="目录（Typst #outline）"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === 'toc'}
+                  disabled={readonly}
+                  onClick={() => toggleMenu('toc')}
+                >
+                  <WordIcon name="table" size={18} />
+                  <span>目录</span>
+                  <WordIcon name="chevronDown" size={10} />
+                </button>
+                {openMenu === 'toc' && (
+                  <div className="w-ribbon-menu w-toc-menu" role="menu" aria-label="目录">
+                    <div className="w-menu-footer w-menu-footer-col">
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onInsertTocStyle('auto1'); }}>
+                        自动目录 1（标题 + 三级深度 + 自动缩进）
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onInsertTocStyle('auto2'); }}>
+                        自动目录 2（无标题 + 两级深度 + 1em 缩进）
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onInsertTocStyle('custom'); }}>
+                        自定义目录…
+                      </button>
+                      <button type="button" role="menuitem" disabled={readonly} onClick={() => { closeMenu(); props.onRemoveToc(); }}>
+                        删除目录
+                      </button>
+                      <button type="button" role="menuitem" disabled title="尚未实现：保存到目录库（样式包模块后续版本提供）">
+                        保存到目录库（尚未实现）
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <WIconButton icon="new" label="分页符" title="插入分页符（#pagebreak）" disabled={readonly} onClick={props.onInsertPageBreak} small />
                 <WIconButton icon="review" label="参考文献" title="插入参考文献（基础：手动条目）" disabled={readonly} onClick={props.onInsertBibliography} small />
               </div>
@@ -518,6 +780,20 @@ export function Ribbon(props: RibbonProps) {
           <>
             <WGroup name="页面设置">
               <div className="w-insert-row">
+                <button
+                  type="button"
+                  className="w-dropdown-btn w-pagesetup-btn"
+                  title="打开页面设置对话框（页边距 / 纸张 / 布局 / 文档网格）"
+                  disabled={readonly}
+                  onClick={props.onOpenPageSetup}
+                >
+                  <WordIcon name="document" size={18} />
+                  <span>页面设置…</span>
+                </button>
+              </div>
+            </WGroup>
+            <WGroup name="快捷纸张 / 方向">
+              <div className="w-insert-row">
                 <WIconButton icon="document" label="A4" title="纸张 A4" disabled={readonly} onClick={() => props.onApplyLayout({ paper: 'a4' })} small />
                 <WIconButton icon="document" label="B5" title="纸张 B5" disabled={readonly} onClick={() => props.onApplyLayout({ paper: 'b5' })} small />
                 <WIconButton icon="document" label="Letter" title="纸张 Letter" disabled={readonly} onClick={() => props.onApplyLayout({ paper: 'letter' })} small />
@@ -554,7 +830,11 @@ export function Ribbon(props: RibbonProps) {
           <>
             <WGroup name="目录">
               <div className="w-insert-row">
-                <WIconButton icon="table" label="目录" title="插入自动目录（#outline）" disabled={readonly} onClick={props.onInsertToc} small />
+                <WIconButton icon="table" label="自动目录1" title="插入自动目录 1（标题「目录」+ 三级深度 + 自动缩进 → #outline）" disabled={readonly} onClick={() => props.onInsertTocStyle('auto1')} small />
+                <WIconButton icon="table" label="自动目录2" title="插入自动目录 2（无标题 + 两级深度 + 1em 缩进 → #outline）" disabled={readonly} onClick={() => props.onInsertTocStyle('auto2')} small />
+                <WIconButton icon="edit" label="自定义目录" title="自定义目录（标题 / 深度 / 缩进）" disabled={readonly} onClick={() => props.onInsertTocStyle('custom')} small />
+                <WIconButton icon="close" label="删除目录" title="删除文档中的目录" disabled={readonly} onClick={props.onRemoveToc} small />
+                <WIconButton icon="launcher" label="目录库" title="尚未实现：保存到目录库（样式包模块后续版本提供）" disabled onClick={() => {}} small />
               </div>
             </WGroup>
             <WGroup name="脚注">
