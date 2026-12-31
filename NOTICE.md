@@ -66,3 +66,9 @@ Licensor / Additional Use Grant / Change Date / Change License 参数并完成�
 
 - 未新增第三方运行时依赖；未复制任何参考项目代码。`docs/word-reference.md` 仅引用 Microsoft 官方帮助、Word JavaScript API、快捷键文档、Normal.dotm 样式说明、ISO/IEC 29500、python-docx 与 Typst 文档作为概念/字段对照，未摘录正文内容。
 - 校准脚本 `scripts/measure-layout.mjs` 仅作为开发期离线测量工具调用本机已安装的 Microsoft Edge headless，不随安装包分发，不引入外部依赖。
+
+## v0.1.10 新增登记
+
+- 新增运行时依赖 `tauri-plugin-updater`（Tauri 官方插件，MIT OR Apache-2.0），仅按官方静态更新清单 + minisign 验签机制使用，未修改插件、未重新发明更新协议。其传递依赖（reqwest/minisign-verify 等）随官方插件引入。
+- 更新源中的 `ghfast.top` 与 `ghproxy.net` 为第三方 GitHub 加速公共服务，仅用于代理 release 资产（安装包）与更新清单 JSON 的下载；本项目与其无任何隶属或担保关系，失败时自动回退 GitHub 直连并保留手动下载入口。
+- 更新签名密钥（minisign）私钥存于发布者本机仓库外位置，未提交进本仓库；`tauri.conf.json` 仅含公钥。
