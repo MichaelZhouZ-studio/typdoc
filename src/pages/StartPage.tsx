@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { zhCN } from '../i18n/zh-CN';
-import { formatDateTime } from '../services/defaults';
+import { APP_AUTHOR, APP_VERSION, formatDateTime } from '../services/defaults';
 import type { RecentFile } from '../services/types';
 
 interface StartPageProps {
@@ -96,6 +96,9 @@ export function StartPage({
       <p className="page-subtitle" style={{ marginTop: 12 }}>
         {zhCN.start.previewNote}
       </p>
+      <footer className="start-footer">
+        TypDoc v{APP_VERSION} · 作者：{APP_AUTHOR}
+      </footer>
     </div>
   );
 }

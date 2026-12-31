@@ -76,7 +76,7 @@ as stated in this License.
 > BSL 1.1「Not to modify this License in any other way」契约的相容写法。
 
 1. 任何复制、修改、衍生或再分发的 TypDoc 副本，均须保留本 `LICENSE`、`NOTICE.md`
-   以及源码文件头中的版权与署名声明，不得移除或更改作者署名 `Z` 与项目名称 `TypDoc`。
+   以及源码文件头中的版权与署名声明，不得移除或更改作者署名 `Zhou Michael` 与项目名称 `TypDoc`。
 2. 基于 TypDoc 发布的衍生作品，应在其「关于」界面或随附文档中显著注明
    「基于 TypDoc（© Z）」，并保留指向原始项目的来源说明。
 3. 未经许可，不得使用 TypDoc 的名称、标识或徽标为衍生产品背书或宣传。

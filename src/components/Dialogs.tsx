@@ -1,5 +1,5 @@
 import { zhCN } from '../i18n/zh-CN';
-import { APP_VERSION, LICENSE_NAME } from '../services/defaults';
+import { APP_AUTHOR, APP_VERSION, LICENSE_NAME } from '../services/defaults';
 import type { ShortcutItem } from '../services/types';
 
 export function AboutPage({ onShowNotice }: { onShowNotice: () => void }) {
@@ -12,6 +12,10 @@ export function AboutPage({ onShowNotice }: { onShowNotice: () => void }) {
         <div className="field">
           <span className="field-label">{zhCN.about.version}</span>
           <span className="field-control">v{APP_VERSION}</span>
+        </div>
+        <div className="field">
+          <span className="field-label">作者</span>
+          <span className="field-control">{APP_AUTHOR}</span>
         </div>
         <div className="field">
           <span className="field-label">{zhCN.about.license}</span>

@@ -1041,3 +1041,11 @@ textarea:focus {
   font-size: 11px;
   margin-right: 8px;
 }
+
+.start-footer {
+  margin-top: 28px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}

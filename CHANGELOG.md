@@ -1,0 +1,39 @@
+# Changelog
+
+TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
+
+## 0.0.3 (2026-12-30)
+
+真实图形编辑与 Typst 编译预览版本（首个完整 v0.0.3 发布，`tag v0.0.3`）。
+
+### Added
+- Word 365 风格全局骨架、四主题（浅色/深色/跟随系统/经典蓝）与渲染前防闪烁；Word「文件 → 选项」式选项页。
+- TipTap / ProseMirror 图形编辑核心，Word 式 Ribbon（开始/插入/视图/审阅），中文号数 `zh()` 与 pt 字号档。
+- Rust 内嵌 `typst 0.13.1` + `typst-pdf`/`typst-svg`/`typst-kit`，vendored `@preview/pointless-size:0.1.3`，离线中文编译、SVG 实时预览与 PDF 导出。
+- `.typ` / `.typz` 读写（解压→编辑→重打包，Deflate/Zstd、zip-slip 防护）、原生打开/保存对话框、图片资源 `assets/` 与 `.typz` sidecar `state.json`。
+- 导航三模式、批注基础版、编辑/审阅/查看模式、开始页与最近文件搜索/清空。
+- `LICENSE`（BSL 1.1 + 保留署名条款占位）、`README.md`、`NOTICE.md`；NSIS + MSI 双安装包。
+
+### Fixed
+- 选项页表单行 `max-content minmax(0,1fr)` 修复改默认字体后的标签竖排与横向溢出。
+- 主题持久化与渲染前脚本对齐 `%APPDATA%\com.typdoc.app\settings.json`，重启不闪浅色。
+
+## 0.0.2 (2026-12-30)
+
+编辑核心与真实编译器接入（随 v0.0.3 一并交付，未单独发安装包）。
+
+### Added
+- `@tiptap/core` / `@tiptap/pm` / `@tiptap/starter-kit` 与 `EditorKernel.ts` 接口预留。
+- `.typ` 文档模型 ↔ 序列化/基础反解析、`verbatimBlock` 保留未知 `#` 指令。
+- 后端命令层：`settings` / `fonts` / `files` / `typst_engine`；系统字体枚举（`DengXian` 等）。
+
+## 0.0.1 (2026-12-30)
+
+首个可安装桌面版本。
+
+### Added
+- Tauri 2 + React/TS/Vite 工程骨架（`C:\typdoc`，`CARGO_TARGET_DIR=C:\typdoc-target`）。
+- 统一 `services/` 适配层（浏览器 mock / 桌面 `invoke`）、设置持久化、四主题、开始页、选项页、EditorPlaceholder。
+- 中文默认 Typst 配置生成（`DengXian` 回退链、`pointless-size 0.1.3` 的 `zh(5)`、A4 2.5cm、首行缩进）。
+- 后端最小命令层与 `.typz` 读写占位；NSIS + MSI 安装包。
+- 新增 Git 仓库、`.gitignore` 与标签 `v0.0.3`（回溯补录基线）。

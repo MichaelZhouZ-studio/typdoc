@@ -26,7 +26,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "publisher": "TypDoc",
+    "publisher": "Zhou Michael",
     "shortDescription": "Typst 桌面文字处理器",
     "icon": [
       "icons/32x32.png",
