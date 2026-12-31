@@ -1,6 +1,6 @@
-# NOTICE — 参考来源与许可证说明（TypDoc v0.1.2）
+# NOTICE — 参考来源与许可证说明（TypDoc v0.1.3）
 
-本项目在开发 v0.0.1–v0.1.2 时阅读了下列公开项目与产品公开文档的架构、交互与设计思路，并在此基础上**独立实现**。
+本项目在开发 v0.0.1–v0.1.3 时阅读了下列公开项目与产品公开文档的架构、交互与设计思路，并在此基础上**独立实现**。
 未复制任何 GPL 等限制性代码，未复制微软 Word 的 logo、商标、专有图标或截图资源，
 也未打包任何商业字体文件（仅按字体名引用系统字体）。
 各参考项目的许可证以各自仓库当前 `LICENSE` 文件为准；下表为开发时核对结果，
@@ -8,7 +8,7 @@
 
 | 参考来源 | 核对许可证 | 参考范围（仅思路，未复制代码） |
 |---|---|---|
-| `ortic/typst-wysiwyg` | MIT | 结构化文档模型思路、Word 式 Ribbon、非建模内容原样保留策略 |
+| `ortic/typst-wysiwyg` | MIT（仓库 `LICENSE`，Copyright Ortic） | 结构化文档模型思路、Word 式 Ribbon、非建模内容原样保留策略；v0.1.3 进一步参考 `src/serialize.ts`、`src/typimport.ts`：全量转义行首与行内危险字符、函数形式内联标记、`readBalancedFrom`/`splitTopLevel`/`isBalanced` 平衡扫描、`scanTopLevel` 注释感知顶层扫描、未知构造 raw 降级、状态双路径（见 `docs/architecture-borrowing.md`） |
 | `Explosion-Scratch/typst-wysiwyg` | 未确认（仓库页与 `main/LICENSE` 均返回 404） | 增量渲染、Tinymist LSP、页面缩略图/大纲设计参考 |
 | `mwb0350/marklight` | Apache-2.0 | Tauri 2 + TipTap 分层架构、`assets/` 目录管理 |
 | `hrkkk/MoJian` | 未确认（仓库页与 `main/master/LICENSE` 均返回 404） | Tauri 2 + TipTap 桌面编辑器工程结构 |
@@ -24,6 +24,8 @@
 | [`zhyzetton/simple-editor`](https://github.com/zhyzetton/simple-editor) | MIT（已核对 `main/LICENSE`，Copyright 2026 MD编辑器 contributors） | Tauri 2 + React + TipTap 工作区与 `assets/` 图片组织方式参考 |
 | [`microsoft/fluentui-system-icons`](https://github.com/microsoft/fluentui-system-icons) / [`@fluentui/react-icons`](https://www.npmjs.com/package/@fluentui/react-icons) | MIT | 界面图标语义集（已作为 npm 运行依赖安装，MIT 声明随依赖保留） |
 | Microsoft Word 官方产品帮助（审阅、修订、批注公开文档，如「在 Word 中跟踪更改」） | 文档参考（只读思路，未复制文本/截图/图标） | v0.1.2 Word 式审阅与批注重构的交互思路：修订开启后直接编辑、插入下划线/删除删除线、逐条及全部接受/拒绝、批注卡片锚定正文高亮、Ribbon 分组与提示条位置 |
+| [`flatflax/typst-editor`](https://github.com/flatflax/typst-editor) | 未确认（仓库未展示明确 `LICENSE`，引入具体代码前须核对） | 只读思路：ProseMirror ↔ Typst 往返测试覆盖支持子集、raw-source 节点回退、编译失败保留上次成功渲染并显示诊断、原生文件保存/关闭保护 |
+| [`Explosion-Scratch/typst-wysiwyg`](https://github.com/Explosion-Scratch/typst-wysiwyg) | 未确认（仓库 `main/LICENSE` 返回 404，仅只读思路） | 只读思路：源码与渲染解耦、增量渲染、富错误下编辑器仍可用、页面/大纲/版本历史交互 |
 
 ## 第三方运行依赖（主要）
 
