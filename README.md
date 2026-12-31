@@ -11,7 +11,21 @@
 
 ---
 
-## 1. v0.1.5 范围（当前）
+## 1. v0.1.6 范围（当前）
+
+主题双跟随系统 + Word 截图 UI 复刻 + 阶段 B 收尾 + roadmap；基线 `v0.1.5`（`b3d2c6a`）。
+
+- **主题「皮肤 × 模式」**：皮肤（内置/液态玻璃/经典蓝手动预设）× 模式（浅色/深色/跟随系统）；两套跟随系统「跟随系统（内置）」「跟随系统（液态玻璃）」实时响应 Windows 深浅色，重启保持且首帧不闪；旧设置 `light/dark/auto/classic-blue/glass-light/glass-dark` 自动迁移。
+- **开始 → 样式库**：主行 正文/无间隔/标题1/标题2/标题/副标题；展开菜单 不明显强调/强调/明显强调/要点/引用/明显引用 + 不明显参考/明显参考/书籍标题/列表段落 + 创建样式(S)/清除格式(C)/应用样式(A)…；自定义样式写入 `#let typdoc-styles` 随文档保存。
+- **插入 → 页眉和页脚 / 文本框 / 目录**：页眉页脚 4 预设（空白/空白三栏/边线型/简单编号）+ 编辑/删除 + 首页不同/奇偶页不同；文本框 简单/横排/竖排 + 双击编辑；目录 自动目录1/自动目录2/自定义/删除。未实现预设（奥斯汀/花丝/怀旧等）禁用并标注「暂未实现」。
+- **布局 → 页面设置（四页签对话框）**：页边距/纸张/布局/文档网格 + 实时预览 + 设为默认值；生效项进 `#set page(...)`，Typst 无对应项（网格/垂直对齐/行号/边框/纸张来源）明示仅保存偏好或禁用。
+- **引用 → 交叉引用**：标题（`@h-N`）与图表题注（`@fig-N`）引用、见上/见下前缀、编号分隔符；标题文本/页码选项禁用并说明。
+- **阶段 B 收尾**：单次 `compilePages` 编译复用（逐页渲染 + 编译结果预览 + 诊断同源）；光标页估算原型；四边边距校准。
+- **低风险技术债**：旧纸张名归一化、单实例早到事件兜底、`state.json` 与手工改 `main.typ` 冲突提示。
+- **文档**：`docs/roadmap.md`、`docs/docx-interop-assessment.md`（下一轮优先 `.docx ↔ .typz/.typ` 最小闭环设计）、`docs/stage-b-prototype.md` §4、`docs/tech-debt.md` #28–#35、`docs/ui-borrowing.md` §4、`docs/word-feature-coverage.md` v0.1.6 覆盖表。
+- **GitHub 自动化**：`v0.1.5` Release 已补建；`v0.1.6` 自动打 tag / push / Release 并附 NSIS + MSI 安装包（见第 6 节）。
+
+## 1.1 v0.1.5 范围
 
 承接 [`docs/architecture-plan.md`](docs/architecture-plan.md) 的 A/B/C 路线；功能覆盖见 [`docs/word-feature-coverage.md`](docs/word-feature-coverage.md)，阶段 B 原型见 [`docs/stage-b-prototype.md`](docs/stage-b-prototype.md)，玻璃 token 见 [`docs/ui-borrowing.md`](docs/ui-borrowing.md)。基线 `v0.1.4`。
 
@@ -192,18 +206,18 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.5）
+## 6. 构建与验收命令结果（v0.1.6）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run build` | PASS（prebuild 磁盘守卫 + tsc + vite build，315 modules） |
-| `node scripts/verify-core.mjs` | PASS，23/23（v0.1.5 新增：阶段 B 页面几何/校准/透明度、功能节点序列化往返、设计预设与布局映射、玻璃主题/单实例/文档静态约束） |
-| `node scripts/verify-dom.mjs` | PASS，107 项断言（七页签 Ribbon 分组与点亮按钮、真实渲染层/缩略图渲染、侧栏审阅/批注/诊断） |
+| `npm run build` | PASS（prebuild 磁盘守卫 + tsc + vite build） |
+| `node scripts/verify-core.mjs` | PASS，26/26（v0.1.6 新增：主题皮肤×模式映射/旧设置迁移/双跟随/首帧；页眉页脚/页面设置/文本框/目录/图表引用/样式定义；阶段 B 单次编译、光标页映射、`pending_open`、`mainTypNewer`、纸张归一化） |
+| `node scripts/verify-dom.mjs` | PASS，175 项断言（新增样式库主行/展开、插入页签页眉页脚/文本框/目录入口、布局页签页面设置入口、四页签页面设置与各对话框字段渲染） |
 | `cd src-tauri && cargo check` | PASS |
-| `cd src-tauri && cargo test --release` | PASS，16/16（新增 `compile_pages_returns_real_page_geometry`、`v015_feature_nodes_compile_with_real_typst`、`save_image_data_writes_asset_and_rejects_bad_extension`） |
-| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 26.69s） |
+| `cd src-tauri && cargo test --release` | PASS，18/18（新增 `v016_header_footer_textbox_styles_compile`：真实 Typst 编译三栏页眉+页码、首页/奇偶 context 条件、文本框、四边页边距+分栏、目录属性、`fig-1` 标签引用、自定义纸张；`normalize_settings_paper_maps_legacy_typst_names`） |
+| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 21.20s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.5"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.6"`、
 `decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`、
 `bundle.fileAssociations` 注册 `.typz`/`.typ`。
 输出路径由 `CARGO_TARGET_DIR=C://typdoc-target` 决定：
@@ -211,13 +225,14 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 | 产物 | 路径 | 大小 |
 |---|---|---|
 | 免安装正式版 | `C://typdoc-target//release//typdoc.exe` | — |
-| **NSIS 安装包** | `C://typdoc-target//release//bundle//nsis//TypDoc_0.1.5_x64-setup.exe` | 13.71 MiB |
-| **MSI 安装包** | `C://typdoc-target//release//bundle//msi//TypDoc_0.1.5_x64_en-US.msi` | 19.90 MiB |
+| **NSIS 安装包** | `C://typdoc-target//release//bundle//nsis//TypDoc_0.1.6_x64-setup.exe` | 13.72 MiB |
+| **MSI 安装包** | `C://typdoc-target//release//bundle//msi//TypDoc_0.1.6_x64_en-US.msi` | 19.91 MiB |
 
-> 正式版冒烟：冷启动 `TypDoc`、`Responding=True`；带 `.typ` 参数冷启动标题 `_smoke.typ - TypDoc`；
-> 已运行时热双击 `.typ` → 仍只有 1 个进程，已有窗口标题变为 `_smoke.typ - TypDoc`（单实例转发生效）。
-> 坏 `.typz`（非 zip 文本）经单实例转发会回首页并提示「无法打开文件」。
-> 本次构建后 C 盘约 49.6GB 可用、D 盘约 4.8GB 可用。
+> 正式版冒烟：冷启动标题 `TypDoc`、`Responding=True`（单进程）；带 `_smoke.typ` 参数冷启动标题 `_smoke.typ - TypDoc`；
+> 已运行时热双击/二次启动 `.typ` → 仍只有 1 个进程，已有窗口标题变为 `_smoke.typ - TypDoc`（单实例转发生效）。
+> GitHub Release：`v0.1.5` 已补建（NSIS + MSI 附件）；`v0.1.6` 由本轮自动 tag/push/Release 并上传两个安装包，
+> 下载页：<https://github.com/MichaelZhouZ-studio/typdoc/releases>。
+> 构建后磁盘：C 盘约 49.6GB 可用、D 盘约 4.8GB 可用。
 
 ---
 
@@ -268,6 +283,15 @@ C:\typdoc\
 ---
 
 ## 9. 人工验收步骤（建议顺序）
+
+### v0.1.6 人工验收（新增，请按顺序先做前六项）
+
+U1. **两套跟随系统**：文件 → 选项 → 外观与界面 → 皮肤选「内置（Word 风格）」、颜色模式选「跟随系统（内置）」→ 切换 Windows 深色/浅色（设置 → 个性化 → 颜色）→ 应用实时变深/变浅、无需重启；再选皮肤「液态玻璃」、颜色模式选「跟随系统（液态玻璃）」→ 同样实时响应且为玻璃深浅两套；「经典蓝（手动预设）」时颜色模式下拉禁用并说明不参与跟随；每种组合都关闭重开应用，首帧即正确主题不白屏闪烁；旧版配置（旧 `light/dark/auto/classic-blue/glass-light/glass-dark`）升级后选择不丢。
+U2. **截图 UI 对照**：① 开始 → 样式库主行 正文/无间隔/标题1/标题2/标题/副标题，点右侧 ▾ 展开菜单应有 不明显强调/强调/明显强调/要点/引用/明显引用 + 不明显参考/明显参考/书籍标题/列表段落 + 创建样式(S)/清除格式(C)/应用样式(A)…；点样式应用到当前段落/选区，光标移动后样式块高亮跟随；创建自定义样式后保存重开仍在（`#let typdoc-styles`）。② 插入 → 页眉和页脚下拉：空白/空白（三栏）/边线型/简单编号可用，奥斯汀/花丝/怀旧为禁用缩略图；编辑页眉/页脚可改文字、首页不同/奇偶页不同、距边界；删除可清除。③ 插入 → 文本框下拉：简单/横排/竖排可插入，双击文本框可编辑；其余提要栏禁用注明。④ 布局 → 页面设置… 应弹出四页签（页边距/纸张/布局/文档网格）对话框，含实时预览、设为默认值、确定/取消；取消不改文档；文档网格页应明确提示 Typst 流式排版无固定网格（仅栏数生效、其余偏好）。⑤ 引用 → 目录下拉（自动目录1/2/自定义/删除）与交叉引用对话框（标题 + 图表题注、见上/见下、分隔符；标题文本/页码禁用说明）。
+U3. **`.typz` 往返**：新建文档 → 应用样式库样式 + 插入页眉页脚（三栏+页码）+ 文本框（横/竖）+ 目录（自动目录1）+ 带题注图片并插入图表交叉引用 → 保存 `.typz` → 关闭重开：内容/样式/页眉页脚/文本框/目录/图注标签完整、预览成功；用压缩软件看 `main.typ` 含 `#set page(header: …, footer: …)`、`#block(…)`、`#outline(title: [目录], …)`、`#figure(… ) <fig-1>`、`#let typdoc-styles`。另存纯 `.typ` 重开同样往返。
+U4. **阶段 B 画布校准**：新建文档输入多段中文与标题 → 顶部细条显示真实渲染页数/耗时与「光标约在第 N 页」，状态栏显示「第 X/Y 页」；滚动到多页文档不同位置确认光标页估算随之变化；视图页签切换 底图叠影/分页视图/关闭底图 与透明度滑块正常；编译失败（故意写非法 `#`）时保留上次成功页面与预览，诊断区分错误/警告；右侧「编译结果」仍显示第 1 页真实预览。
+U5. **冷/热双击与审阅右栏回归**：关闭应用后双击 `.typz/.typ` 直达编辑页；应用运行中再次双击另一个 `.typ` 不出现第二进程、窗口切到新文件；`Ctrl+Shift+E` 审阅模式打字/删字右栏实时出现修订卡片并可接受/拒绝；`Ctrl+Alt+M` 批注保存/定位/删除；保存重开修订/批注仍在。
+U6. **GitHub Release 状态**：打开 <https://github.com/MichaelZhouZ-studio/typdoc/releases> 确认 `v0.1.6` 存在且带 NSIS/MSI 两个附件（以及补建的 `v0.1.5` Release）；如需重装可下载 `TypDoc_0.1.6_x64-setup.exe`。
 
 ### v0.1.5 人工验收（请按顺序先做前六项）
 

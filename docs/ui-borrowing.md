@@ -56,3 +56,13 @@
 
 - 不复制微软 Word 的 logo、产品图标、界面截图或专有资源；不整体套用参考项目源码；仅保持布局语义与交互结构一致。
 - 液态玻璃皮肤只借鉴“半透明 + 模糊 + 高光边框 + 柔和阴影”的视觉语言，所有 CSS 为自写。
+
+
+## 4. v0.1.6：主题「皮肤 × 模式」与截图组件
+
+- **主题模型重构**：`ThemeMode` 由平铺值改为「皮肤（builtin / glass / classic-blue）× 模式（light / dark / system）」组合 token：
+  `light / dark / system / classic-blue / glass-light / glass-dark / glass-system`；旧值 `auto` 自动迁移为 `system`，旧 6 个选项映射不丢用户选择。
+  两套跟随系统：**跟随系统（内置）** 与 **跟随系统（液态玻璃）**；经典蓝保留为手动预设，不参与跟随系统（选项页禁用模式下拉并说明）。
+  `index.html` 首帧预应用脚本同步支持 `glass-system` 与 `classic-blue`，重启保持选择且首帧不闪。
+- **新增组件 token 复用**：样式库展开菜单（`.w-ribbon-menu`）、页眉页脚/文本框/目录下拉、四页签页面设置对话框、文本框节点（`.typst-textbox`）全部使用 `--card/--fg/--border/--accent/--page-white` 等语义 token；玻璃皮肤下 `.w-ribbon-menu` 与 `.modal` 共用 `--glass-surface-strong` + `backdrop-filter`，双色明暗可读。
+- **合规**：图标继续使用 Fluent UI System Icons（MIT，`@fluentui/react-icons`）；预设缩略图为 CSS 自绘；未使用微软截图/商标资源。

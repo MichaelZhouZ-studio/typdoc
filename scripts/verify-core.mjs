@@ -224,7 +224,7 @@ assert.ok(/\.canvas-column\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*min-hei
 assert.ok(!globalCss.includes('.nav-panel {'), 'nav-panel 只应在 word-ui.css 定义一次');
 const tauriConf = JSON.parse(readFileSync(fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)), 'utf8'));
 assert.equal(tauriConf.app.windows[0].decorations, true, '保持原生标题栏 decorations:true');
-assert.equal(tauriConf.version, '0.1.5');
+assert.equal(tauriConf.version, '0.1.6');
 
 // 15. P0 保存往返：多行 #set text( 的文档级 preamble 必须整块剥离为隐藏配置，正文完整还原
 const newDocSource = [
@@ -580,7 +580,7 @@ assert.ok(/model\?: unknown/.test(typesSrc), 'SidecarData 需声明 model 快照
 
 // 21.10 构建磁盘纪律：prebuild 守卫、清理过期哈希目录与空间阈值检查存在
 const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-assert.equal(pkg.version, '0.1.5', 'package.json 版本应为 0.1.5');
+assert.equal(pkg.version, '0.1.6', 'package.json 版本应为 0.1.6');
 assert.equal(pkg.scripts.prebuild, 'node scripts/build-guard.mjs', 'npm run build 前必须运行磁盘守卫');
 const guardSrc = readFileSync(fileURLToPath(new URL('../scripts/build-guard.mjs', import.meta.url)), 'utf8');
 for (const token of ['release', 'build', 'typdoc', 'TYPDOC_MIN_FREE_MB', 'statfsSync', 'rmSync', 'process.exit(1)']) {

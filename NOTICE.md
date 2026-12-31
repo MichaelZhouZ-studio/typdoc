@@ -55,3 +55,10 @@
 本项目源码采用 `LICENSE` 所载 **Business Source License 1.1 + 保留署名条款（占位）**，
 属于 **Source Available, not OSI Open Source**。正式发布前须填写 `LICENSE` 中的
 Licensor / Additional Use Grant / Change Date / Change License 参数并完成法务复核。
+
+
+## v0.1.6 新增登记
+
+- 页眉/页脚、文本框、目录下拉的预设缩略图为 TypDoc 自绘 CSS（仅按功能命名：空白/三栏/边线型/简单编号等），未使用任何第三方图片、微软截图或商标资源。
+- 样式库、页面设置四页签、交叉引用对话框的布局结构参考用户提供的 Word 截图对照手工实现，未复制现成代码；图标沿用 `@fluentui/react-icons`（MIT）。
+- 主题「皮肤 × 模式」模型、样式定义 `StylePack` 结构、`.docx` 互操作评估均为本项目原创设计。

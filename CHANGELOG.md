@@ -2,6 +2,26 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.6 (2026-12-31)
+
+承接 v0.1.5：主题模型改为「皮肤 × 模式」双跟随系统；按 Word 截图复刻样式库/页眉页脚/文本框/页面设置/目录与交叉引用；阶段 B 收尾与低风险技术债；GitHub Release 自动化。基线 `v0.1.5`（`b3d2c6a`）。
+
+### Added
+- **主题双跟随系统**：`ThemeMode` 组合为 `light / dark / system / classic-blue / glass-light / glass-dark / glass-system`；`parseThemeToken / toThemeToken / normalizeThemeToken / followsSystem / resolveTheme / themeSummary`，旧 `auto` 迁移为 `system`，旧 6 个选项映射不丢选择；经典蓝保留手动预设不参与跟随。选项页改为「皮肤 + 颜色模式」两个下拉并明确显示「跟随系统（内置）/ 跟随系统（液态玻璃）」与当前解析摘要；`index.html` 首帧预应用同步支持两套跟随系统与经典蓝；`ThemeProvider` 对两套皮肤统一监听 `prefers-color-scheme`。
+- **样式库复刻**：`src/editor/styles.ts` 内置样式目录（主行 6 样式：正文/无间隔/标题1/标题2/标题/副标题；展开菜单分组：不明显强调/强调/明显强调/要点/引用/明显引用、不明显参考/明显参考/书籍标题/列表段落）；Ribbon 样式库主行 + 展开菜单 + 启动器；创建样式 / 清除格式 / 应用样式对话框；`applyStyleToEditor` 应用到当前段落/选区；`computeSelectionState` 通过 `detectStyleLabel` 让样式块高亮跟随光标；自定义样式写入 `#let typdoc-styles = "<json>"` 随 `.typ`/`.typz` 往返；`StylePack` 接口预留给样式包模块。
+- **页眉和页脚下拉**：预设 空白 / 空白（三栏）/ 边线型 / 简单编号（页码），其余（奥斯汀/花丝/怀旧）缩略图+禁用；编辑页眉/页脚对话框（三栏左中右、边线型文字、页码开关、首页不同/奇偶页不同及其文字、页眉页脚距边界）；删除；`buildHeaderFooterTypst` 生成 `#set page(header:, footer:, header-ascent:, footer-descent:)`，页码 `context [第 #counter(page).display() 页 / 共 #counter(page).final().first() 页]`，首页/奇偶 `context { … }` + `calc.odd`；与页面设置「布局」页签共享选项。
+- **文本框下拉**：简单/横排/竖排文本框节点（`TextBox` 块级原子节点）映射 `#block(width: 100%, …, inset: 8pt, stroke: 0.5pt + luma(150), radius: 2pt)[…]`；竖排 `#rotate(90deg, reflow: true)` + `height: 5em`；插入与双击编辑对话框；奥斯汀/边线/花丝/提栏等预设禁用并标注「暂未实现」。
+- **页面设置四页签对话框**：页边距（上/下/左/右厘米、装订线、装订线位置、纵向/横向、多页普通、应用于整篇）、纸张（A4/A5/B5/Letter/Legal/自定义宽高、纸张来源禁用说明）、布局（节起始/取消尾注/垂直对齐偏好、行号/边框禁用说明）、文档网格（文字方向/网格选项/每页行数/字符跨度偏好 + 栏数生效；顶部明确说明 Typst 流式排版无固定网格，不假装强制生效）；实时简化页面预览；`设为默认值` 写回新建文档默认 `paper/marginX/marginY`；取消不修改；生效项写入 `#set page(…, margin: (top/bottom/left/right))`，偏好写入 `#let typdoc-page-setup = "<json>"`；装订线折算进对应侧页边距。
+- **目录下拉与交叉引用升级**：自动目录1（标题「目录」+depth 3+indent auto）、自动目录2（title none+depth 2+indent 1em）、自定义目录对话框、删除目录、保存到目录库（禁用）；`tocBlock` 支持 title/hideTitle/depth/indent 属性往返；交叉引用对话框支持 引用类型（标题 / 图表题注）、引用内容（段落编号；标题文本/页码禁用说明）、插入为超链接（固定开启说明）、见上方/见下方前缀、编号分隔符、编号项列表；带题注图片按顺序生成 `<fig-N>` 标签并可 `@fig-N` 引用；引用前缀随节点序列化。
+- **阶段 B 收尾**：`EditorPage` 单次 `compilePages` 调用同时提供逐页 SVG、首頁预览、诊断与页数（移除防抖链路里的第二次 `compilePreview` 编译）；新增 `caretPageFromOffset` 光标页估算原型并显示在横幅/状态栏；`parsePageLayout` 支持四边独立边距平均校准并忽略页眉页脚行；`applyLayoutToPreamble` 保留页眉页脚托管行与四边独立边距。
+- **低风险技术债**：Rust `normalize_settings_paper` 归一化旧纸张名（`iso-b5`/`us-letter` 等）；前端加载设置同样归一化；`pending_open` + `take_pending_open` 单实例早到事件兜底；`.typz` 打开时比较 ZIP 条目时间，`main.typ` 晚于 `state.json` 注入 `mainTypNewer` 并在前端提示。
+- **文档**：新增 `docs/roadmap.md`、`docs/docx-interop-assessment.md`；更新 `docs/stage-b-prototype.md`（§4）、`docs/tech-debt.md`（#28–#35）、`docs/ui-borrowing.md`（§4）、`docs/word-feature-coverage.md`（v0.1.6 覆盖）、`NOTICE.md`、`README.md`。
+- **测试**：`verify-core.mjs` 26/26；`verify-dom.mjs` 175 项；`cargo test --release` 18/18（新增 `v016_header_footer_textbox_styles_compile`、`normalize_settings_paper_maps_legacy_typst_names`）。
+- **GitHub 自动化**：补建 `v0.1.5` Release（含 NSIS/MSI 附件）；本轮 `v0.1.6` 自动 tag/push/Release 并上传安装包（详见 README）。
+
+### Fixed
+- 首页不同/奇偶页不同生成的 Typst `if/else` 代码分支需用 `{ … }` 包裹（`grid(...)`/`block(...)` 不能直接作为 else 分支）；四边独立边距 + 装订线 case 在 `parsePageSetupFromPreamble` 中保留原始边距并检测源码外部修改。
+
 ## 0.1.5 (2026-12-31)
 
 承接 `docs/architecture-plan.md` A/B/C 路线：阶段 A 收尾 + 阶段 B 真实渲染原型 + 液态玻璃皮肤 + 单实例热双击 + 低风险功能点亮。基线 `v0.1.4`（`aaee287`）。
