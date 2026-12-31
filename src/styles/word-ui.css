@@ -1,25 +1,30 @@
 /* v0.1.0：按 Word 截图与 Fluent 规范复刻开始页 / 开始选项卡 / 文件页面。 */
 
-/* ---------- 标题栏 ---------- */
+/* ---------- 标题栏（应用内 Word 风格条；窗口装饰由原生标题栏提供） ---------- */
 .word-titlebar {
   height: 32px;
   flex: 0 0 32px;
-  padding: 0 0 0 8px;
+  min-width: 0;
+  padding: 0 8px;
   gap: 8px;
+  display: flex;
+  align-items: center;
   font-family: var(--font-ui, 'Segoe UI', sans-serif);
   font-size: 12px;
   background: var(--titlebar-bg);
   color: var(--titlebar-fg);
   border-bottom: 1px solid var(--border);
   user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
 }
-.titlebar-wordmark { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.titlebar-wordmark { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; flex: 0 0 auto; }
 .titlebar-wordmark-badge {
   width: 18px; height: 18px; border-radius: 2px; background: var(--word-blue);
   color: #fff; display: inline-flex; align-items: center; justify-content: center;
   font-size: 11px; font-weight: 700;
 }
-.titlebar-quick { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.titlebar-quick { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
 .titlebar-autosave {
   display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent;
   color: inherit; font-size: 11px; padding: 2px 6px; border-radius: 2px;
@@ -38,24 +43,27 @@
 .titlebar-tool {
   width: 26px; height: 26px; border: 0; background: transparent; color: inherit;
   display: inline-flex; align-items: center; justify-content: center; border-radius: 2px;
+  flex: 0 0 auto;
 }
 .titlebar-tool:hover { background: var(--hover); }
 .titlebar-doc {
   max-width: 220px; margin-left: 8px; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; color: var(--muted); font-size: 11px;
 }
-.titlebar-search-wrap { flex: 1; display: flex; justify-content: center; min-width: 80px; }
+.titlebar-search-wrap { flex: 1 1 80px; display: flex; justify-content: center; min-width: 80px; overflow: hidden; }
 .titlebar-search {
   width: min(360px, 42vw); height: 24px; border: 1px solid var(--border);
   border-radius: 3px; background: var(--card); color: var(--muted);
   display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px;
+  white-space: nowrap;
 }
 .titlebar-search:hover { border-color: var(--border-strong); }
-.titlebar-right { display: flex; align-items: center; gap: 6px; padding-right: 0; }
+.titlebar-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .titlebar-avatar {
   width: 22px; height: 22px; border-radius: 50%; background: var(--word-blue); color: #fff;
   display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700;
 }
+/* 旧的自定义窗口控制按钮已随 decorations:true 回退停用；保留样式仅供后续恢复时复用。 */
 .titlebar-window-controls { display: flex; height: 32px; }
 .titlebar-window-controls button {
   width: 44px; height: 32px; border: 0; background: transparent; color: inherit;
@@ -82,9 +90,20 @@
 .word-nav-item.active { border-left-color: var(--word-blue); color: var(--word-blue); font-weight: 600; }
 
 /* ---------- 开始页 / 文件页面内容区 ---------- */
-.main.word-main, .app-body > .main { padding: 26px 40px 32px; }
-.word-start-page, .word-backstage-content {
-  padding: 26px 40px 32px; background: var(--bg); color: var(--fg);
+/* 注意：这里不再使用 `.app-body > .main` 这类宽泛选择器，避免污染编辑页的 .main。 */
+.word-start-page {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 26px 40px 32px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui, 'Segoe UI', sans-serif);
+}
+.word-backstage-content {
+  padding: 26px 40px 32px;
+  background: var(--bg);
+  color: var(--fg);
   font-family: var(--font-ui, 'Segoe UI', sans-serif);
 }
 .word-new-header {
@@ -161,52 +180,88 @@
 
 /* ---------- 开始选项卡（Ribbon） ---------- */
 .w-tab-row {
-  height: 30px; flex: 0 0 30px; display: flex; align-items: stretch; gap: 0;
-  background: var(--ribbon-bg); border-bottom: 1px solid var(--border);
-  font-family: var(--font-ui, 'Segoe UI', sans-serif); font-size: 12px; user-select: none;
+  height: 30px;
+  flex: 0 0 30px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0;
+  background: var(--ribbon-bg);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-ui, 'Segoe UI', sans-serif);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+.w-tab-row::-webkit-scrollbar { display: none; }
 .w-tab {
-  border: 0; background: transparent; color: var(--fg); padding: 0 13px;
-  border-bottom: 2px solid transparent; display: inline-flex; align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  padding: 0 13px;
+  border-bottom: 2px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  word-break: keep-all;
 }
 .w-tab:hover { background: var(--hover); }
 .w-tab.active { border-bottom-color: var(--word-blue); color: var(--word-blue); font-weight: 600; }
 .w-tab-file { font-weight: 600; }
-.w-tab-spacer { flex: 1; }
+.w-tab-spacer { flex: 1 0 12px; }
 .w-tab-right-btn {
   border: 1px solid var(--border); border-radius: 3px; background: var(--card); color: var(--fg);
   margin: 3px 5px 3px 0; padding: 0 9px; font-size: 11px;
   display: inline-flex; align-items: center; gap: 5px;
+  flex: 0 0 auto; white-space: nowrap;
 }
 .w-tab-right-btn:hover { background: var(--hover); }
 .w-mode-select {
   width: 74px; height: 24px; margin: 3px 5px 3px 0; padding: 0 4px;
   font-size: 11px; border-radius: 3px;
+  flex: 0 0 auto;
 }
 .w-share-btn {
   border: 0; background: var(--word-blue); color: #fff; height: 24px; margin: 3px 6px 3px 0;
   padding: 0 10px; border-radius: 3px; font-size: 11px;
   display: inline-flex; align-items: center; gap: 5px;
+  flex: 0 0 auto; white-space: nowrap;
 }
 .w-share-btn:hover { background: var(--word-blue-hover); }
 
 .w-ribbon {
-  height: 96px; flex: 0 0 96px; display: flex; align-items: stretch;
-  background: var(--ribbon-bg); border-bottom: 1px solid var(--border-strong);
-  font-family: var(--font-ui, 'Segoe UI', sans-serif); overflow-x: auto; overflow-y: hidden;
+  height: 96px;
+  flex: 0 0 96px;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  background: var(--ribbon-bg);
+  border-bottom: 1px solid var(--border-strong);
+  font-family: var(--font-ui, 'Segoe UI', sans-serif);
+  overflow-x: auto;
+  overflow-y: hidden;
   padding: 2px 4px 0;
+  white-space: nowrap;
 }
 .w-ribbon-group {
-  display: flex; flex-direction: column; border-right: 1px solid var(--border);
-  padding: 2px 8px 0; flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  padding: 2px 8px 0;
+  flex: 0 0 auto;
 }
 .w-ribbon-group:last-child { border-right: 0; }
 .w-ribbon-group-body { flex: 1; display: flex; align-items: center; gap: 4px; min-height: 0; }
 .w-ribbon-group-footer {
   height: 18px; flex: 0 0 18px; display: flex; align-items: center; justify-content: center;
-  gap: 4px; font-size: 11px; color: var(--muted);
+  gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap;
 }
-.w-ribbon-row { display: flex; align-items: center; gap: 2px; height: 37px; }
+.w-ribbon-row { display: flex; align-items: center; gap: 2px; height: 37px; flex: 0 0 auto; white-space: nowrap; }
+.w-ribbon-group-body > * { flex-shrink: 0; }
 .w-ribbon-group-body:has(.w-ribbon-row) { flex-direction: column; align-items: stretch; justify-content: center; }
 .w-font-combo { width: 132px; height: 26px; font-size: 12px; }
 .w-size-combo { width: 58px; height: 26px; font-size: 12px; margin-right: 4px; }
@@ -265,12 +320,51 @@
   border-radius: 3px; padding: 4px 10px; font-size: 11px;
 }
 
-/* ---------- 导航面板 ---------- */
+/* ---------- 导航面板（唯一定义，global.css 不再重复） ---------- */
 .nav-panel {
-  width: 248px; flex: 0 0 248px; border-right: 1px solid var(--border);
-  background: var(--card); color: var(--fg); display: flex; flex-direction: column;
+  width: 240px;
+  flex: 0 0 240px;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
   font-family: var(--font-ui, 'Segoe UI', sans-serif);
 }
+.nav-panel-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border);
+  padding: 0 12px;
+  gap: 18px;
+}
+.nav-panel-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  padding: 6px 2px;
+  white-space: nowrap;
+}
+.nav-panel-tabs button.active { border-bottom-color: var(--word-blue); color: var(--word-blue); font-weight: 600; }
+.nav-panel-list { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 12px; }
+.nav-item-row {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  font-size: 12px;
+  padding: 5px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-item-row:hover { background: var(--hover); }
 .w-nav-header {
   height: 40px; padding: 0 12px 0 14px; display: flex; align-items: center; justify-content: space-between;
   border-bottom: 1px solid var(--border); font-size: 13px;
@@ -288,13 +382,6 @@
 }
 .w-nav-search input { border: 0; height: 100%; padding: 0; background: transparent; font-size: 12px; }
 .w-nav-search input:focus { outline: none; }
-.nav-panel-tabs { display: flex; border-bottom: 1px solid var(--border); padding: 0 12px; gap: 18px; }
-.nav-panel-tabs button {
-  border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--fg);
-  font-size: 12px; padding: 6px 2px;
-}
-.nav-panel-tabs button.active { border-bottom-color: var(--word-blue); color: var(--word-blue); font-weight: 600; }
-.nav-panel-list { flex: 1; overflow: auto; padding: 10px 12px; }
 .w-nav-outline-empty { font-size: 12px; line-height: 1.7; color: var(--fg); }
 .w-nav-outline-empty p { margin: 0 0 12px; }
 
@@ -322,7 +409,7 @@
 .w-zoom-value { min-width: 36px; text-align: right; font-size: 11px; }
 
 /* ---------- 文件页面（Backstage） ---------- */
-.word-backstage { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.word-backstage { flex: 1 1 0; display: flex; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
 .word-backstage-nav {
   width: 140px; flex: 0 0 140px; background: var(--sidebar-bg); color: var(--sidebar-fg);
   border-right: 1px solid var(--border); display: flex; flex-direction: column;
@@ -346,7 +433,7 @@
   color: var(--word-blue); font-weight: 600;
 }
 .word-backstage-divider { height: 1px; background: var(--border); margin: 8px 12px; }
-.word-backstage-content { flex: 1; overflow: auto; }
+.word-backstage-content { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
 .word-info-page { padding: 8px 0 24px; max-width: 860px; }
 .word-info-title { font-size: 20px; font-weight: 600; margin: 0 0 18px; }
 .word-info-docname { font-size: 16px; margin: 0 0 14px; }
@@ -369,5 +456,15 @@
   padding: 6px 14px; font-size: 12px;
 }
 
-.editor-mount { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* 编辑页挂载容器：与 .app-body 内其它兄弟互斥渲染，始终占满剩余空间。 */
+.editor-mount {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .editor-mount.hidden { display: none; }

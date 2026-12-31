@@ -5,7 +5,8 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::json;
 use tauri::{AppHandle, Manager};
 
-use crate::models::{DocumentFile, RecentFile, Settings, ShortcutItem, FALLBACK_FONTS};
+use crate::commands::fonts::{resolve_font_chain, sanitize_default_font};
+use crate::models::{DocumentFile, RecentFile, Settings, ShortcutItem};
 
 const SETTINGS_FILE: &str = "settings.json";
 const RECENT_FILE: &str = "recent_files.json";
@@ -31,13 +32,23 @@ pub(crate) fn read_settings(app: &AppHandle) -> Result<Settings, String> {
         return Ok(defaults);
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("读取设置失败: {e}"))?;
-    serde_json::from_str::<Settings>(&text)
+    let mut settings = serde_json::from_str::<Settings>(&text)
         .map_err(|e| format!("解析设置失败（将回退默认值）: {e}"))
-        .or_else(|_| {
+        .or_else(|_| -> Result<Settings, String> {
             let defaults = Settings::default();
             write_settings_file(&path, &defaults)?;
             Ok(defaults)
-        })
+        })?;
+    // 校验持久化的默认字体：旧配置可能保存了本机不存在的字体，回退到 DengXian 并写回。
+    let installed = crate::commands::typst_engine::installed_font_families();
+    if !installed.is_empty() {
+        let normalized = sanitize_default_font(&settings.default_font, &installed);
+        if normalized != settings.default_font {
+            settings.default_font = normalized;
+            write_settings_file(&path, &settings)?;
+        }
+    }
+    Ok(settings)
 }
 
 fn write_settings_file(path: &Path, settings: &Settings) -> Result<(), String> {
@@ -55,11 +66,19 @@ fn write_json_atomic(path: &Path, value: &serde_json::Value) -> Result<(), Strin
 /// 生成干净、可独立编译的中文默认 Typst 文档源码（与前端 defaults.ts 保持一致）。
 pub(crate) fn default_typst_source(title: &str, settings: &Settings) -> String {
     let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let chain = std::iter::once(settings.default_font.as_str())
-        .chain(FALLBACK_FONTS.iter().copied().filter(|f| *f != settings.default_font))
-        .map(|f| format!("\"{}\"", escape(f)))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let installed = crate::commands::typst_engine::installed_font_families();
+    let chain_fonts = resolve_font_chain(&settings.default_font, &installed);
+    // 只把真实安装的字体传给 Typst；若系统未检测到任何字体则不写 font 行，避免 unknown font family。
+    let font_line = if chain_fonts.is_empty() {
+        String::new()
+    } else {
+        let chain = chain_fonts
+            .iter()
+            .map(|f| format!("\"{}\"", escape(f)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("  font: ({}),\n", chain)
+    };
     let arg = settings.default_font_size_arg;
     let arg_str = if arg.fract() == 0.0 {
         format!("{arg:.0}")
@@ -71,8 +90,7 @@ pub(crate) fn default_typst_source(title: &str, settings: &Settings) -> String {
          #set document(title: \"{}\")\n\
          #set page(paper: \"{}\", margin: (x: {}cm, y: {}cm))\n\
          #set text(\n\
-         \x20 font: ({}),\n\
-         \x20 lang: \"zh\",\n\
+         {}\x20 lang: \"zh\",\n\
          \x20 region: \"CN\",\n\
          \x20 size: zh({}),\n\
          )\n\
@@ -85,7 +103,7 @@ pub(crate) fn default_typst_source(title: &str, settings: &Settings) -> String {
         settings.paper,
         settings.margin_x,
         settings.margin_y,
-        chain,
+        font_line,
         arg_str,
         title
     )
@@ -120,6 +138,11 @@ pub fn load_settings(app: AppHandle) -> Result<Settings, String> {
 
 #[tauri::command]
 pub fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    let mut settings = settings;
+    let installed = crate::commands::typst_engine::installed_font_families();
+    if !installed.is_empty() {
+        settings.default_font = sanitize_default_font(&settings.default_font, &installed);
+    }
     let path = config_dir(&app)?.join(SETTINGS_FILE);
     write_settings_file(&path, &settings)
 }

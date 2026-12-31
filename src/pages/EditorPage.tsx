@@ -21,6 +21,7 @@ import {
   hydrateImageNodes,
   parseTypstToModel,
   preambleFromSettings,
+  sanitizePreambleFonts,
   serializeModelToTypst,
 } from '../editor/typstModel';
 import type { DocNode } from '../editor/typstModel';
@@ -102,19 +103,31 @@ export function EditorPage({
   }, [initial.doc, doc.assetsDir, doc.path]);
   const docTitle = doc.name.replace(/\.typz?$/i, '');
   const [preamble, setPreamble] = useState<string[]>(
-    initial.preamble.length > 0 ? initial.preamble : preambleFromSettings(settings, docTitle),
+    initial.preamble.length > 0
+      ? sanitizePreambleFonts(initial.preamble, fonts)
+      : preambleFromSettings(settings, docTitle, fonts),
   );
   const docTypography = useMemo(
-    () => documentTypographyFromPreamble(preamble, settings),
-    [preamble, settings],
+    () => documentTypographyFromPreamble(preamble, settings, fonts),
+    [preamble, settings, fonts],
   );
   const typographyRef = useRef(docTypography);
   typographyRef.current = docTypography;
 
+  // 系统字体列表就绪后清理 preamble 中不存在的字体名（旧文档/旧设置可能带有 Noto Serif CJK SC 等）。
+  useEffect(() => {
+    if (fonts.length === 0) return;
+    setPreamble((prev) => {
+      const next = sanitizePreambleFonts(prev, fonts);
+      if (next.length === prev.length && next.every((line, i) => line === prev[i])) return prev;
+      return next;
+    });
+  }, [fonts]);
+
   // 「应用到当前文档」：重写文档级 #set text/#set page，并立即触发预览重编译
   useEffect(() => {
     if (settingsVersion === 0) return;
-    setPreamble((prev) => applySettingsToPreamble(prev, settings, docTitle));
+    setPreamble((prev) => applySettingsToPreamble(prev, settings, docTitle, fonts));
     setDirty(true);
     setSaveStatus('未保存');
     setEditorTick((n) => n + 1);
@@ -134,8 +147,10 @@ export function EditorPage({
   const toggleNav = useCallback(() => setShowNav((v) => !v), []);
   const toggleRuler = useCallback(() => setShowRuler((v) => !v), []);
   const togglePreview = useCallback(() => setShowPreview((v) => {
-    if (!v) setSideTab('preview');
-    return !v;
+    const next = !v;
+    if (next) setSideTab('preview');
+    else setSideTab((prev) => (prev === 'preview' ? null : prev));
+    return next;
   }), []);
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {});
@@ -158,7 +173,8 @@ export function EditorPage({
   const [dirty, setDirty] = useState(false);
   const [saveStatus, setSaveStatus] = useState('已保存');
   const [previewSvg, setPreviewSvg] = useState<string | null>(null);
-  const [diagnostics, setDiagnostics] = useState<string[]>([]);
+  const [compileErrors, setCompileErrors] = useState<string[]>([]);
+  const [compileWarnings, setCompileWarnings] = useState<string[]>([]);
   const [compileOk, setCompileOk] = useState(true);
   const [pageCount, setPageCount] = useState(1);
   const [wordCount, setWordCount] = useState(0);
@@ -192,7 +208,11 @@ export function EditorPage({
       },
       loadContent: (content, nextSidecar) => {
         const parsed = parseTypstToModel(content);
-        setPreamble(parsed.preamble.length > 0 ? parsed.preamble : preambleFromSettings(settings, docTitle));
+        setPreamble(
+          parsed.preamble.length > 0
+            ? sanitizePreambleFonts(parsed.preamble, fonts)
+            : preambleFromSettings(settings, docTitle, fonts),
+        );
         setComments(nextSidecar?.comments ?? []);
         setSuggestions(nextSidecar?.suggestions ?? []);
         const assetsDir = doc.assetsDir ?? null;
@@ -216,7 +236,7 @@ export function EditorPage({
       onRegisterGuard(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, currentSource, sidecar, onRegisterGuard, settings, docTitle, onNotify]);
+  }, [dirty, currentSource, sidecar, onRegisterGuard, settings, docTitle, onNotify, fonts]);
 
   // 创建真实 TipTap 编辑器
   useEffect(() => {
@@ -293,14 +313,22 @@ export function EditorPage({
       void bridge
         .compilePreview(currentSource(), doc.assetsDir)
         .then((res) => {
-          setCompileOk(res.ok);
-          setDiagnostics(res.diagnostics);
-          setPageCount(res.pageCount || 1);
-          if (res.ok && res.svg) setPreviewSvg(res.svg);
+          const errs = res.errors ?? (res.ok ? [] : res.diagnostics);
+          const warns = res.warnings ?? (res.ok ? res.diagnostics : []);
+          const success = res.ok && errs.length === 0;
+          setCompileOk(success);
+          setCompileErrors(errs);
+          setCompileWarnings(warns);
+          // 只有成功（无 error）时才更新预览；失败必须保留上次成功预览。
+          if (success && res.svg) {
+            setPreviewSvg(res.svg);
+            setPageCount(res.pageCount || 1);
+          }
         })
         .catch((e) => {
           setCompileOk(false);
-          setDiagnostics([String(e)]);
+          setCompileErrors([String(e)]);
+          setCompileWarnings([]);
         });
     }, 450);
     return () => window.clearTimeout(timer);
@@ -787,11 +815,15 @@ export function EditorPage({
           <SidePanel
             tab={sideTab}
             onTabChange={setSideTab}
-            onClose={() => setSideTab(null)}
+            onClose={() => {
+              setSideTab(null);
+              setShowPreview(false);
+            }}
             comments={comments}
             suggestions={suggestions}
             previewSvg={previewSvg}
-            diagnostics={diagnostics}
+            errors={compileErrors}
+            warnings={compileWarnings}
             compileOk={compileOk}
             isTypz={doc.format === 'typz'}
             onAddComment={addComment}
@@ -864,7 +896,7 @@ export function EditorPage({
       {printOpen && (
         <PrintPreviewDialog
           svg={previewSvg}
-          diagnostics={diagnostics}
+          diagnostics={[...compileErrors, ...compileWarnings]}
           busy={printBusy}
           onPrint={() => void doPrint()}
           onClose={() => setPrintOpen(false)}

@@ -107,7 +107,12 @@ export interface ShortcutItem {
 export interface CompileResult {
   ok: boolean;
   svg: string | null;
+  /** 兼容字段：errors + warnings 合并文本。 */
   diagnostics: string[];
+  /** 编译错误；非空时 ok 必为 false，预览必须保留上次成功结果。 */
+  errors?: string[];
+  /** 不阻断编译的 Typst 警告（例如字体提示）。 */
+  warnings?: string[];
   pageCount: number;
 }
 

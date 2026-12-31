@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TypDoc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.typdoc.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "title": "TypDoc",
-        "decorations": false,
+        "decorations": true,
         "width": 1200,
         "height": 800,
         "minWidth": 900,
@@ -26,7 +26,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "publisher": "Zhou Michael",
     "shortDescription": "Typst 桌面文字处理器",
     "icon": [

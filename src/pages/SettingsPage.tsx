@@ -7,6 +7,7 @@ import {
   LICENSE_NAME,
   ZIHAO_OPTIONS,
 } from '../services/defaults';
+import { buildFontChoices } from '../services/fonts';
 import type { Settings } from '../services/types';
 import { THEME_OPTIONS } from '../theme/themes';
 
@@ -93,9 +94,7 @@ export function SettingsPage({
     onClose();
   };
 
-  const fontChoices = Array.from(
-    new Set([draft.defaultFont, 'DengXian', 'SimSun', 'Noto Serif CJK SC', ...fonts]),
-  );
+  const fontChoices = buildFontChoices(draft.defaultFont, fonts);
 
   return (
     <div className="options-shell">

@@ -107,7 +107,12 @@ pub struct ShortcutItem {
 pub struct CompileResult {
     pub ok: bool,
     pub svg: Option<String>,
+    /// 兼容字段：错误 + 警告的全部文本。
     pub diagnostics: Vec<String>,
+    /// 导致编译失败的错误（有错误时 ok 一定为 false）。
+    pub errors: Vec<String>,
+    /// 不阻止生成预览的 Typst 警告（例如可选字体缺失）。
+    pub warnings: Vec<String>,
     pub page_count: usize,
 }
 

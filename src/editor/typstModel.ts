@@ -1,4 +1,5 @@
 import { ZIHAO_OPTIONS } from '../services/defaults';
+import { CANONICAL_FALLBACK_CHAIN, resolveFontChain, resolveFontFamily } from '../services/fonts';
 import type { Settings } from '../services/types';
 
 /** TipTap JSON 的轻量类型定义，避免依赖 ProseMirror 的内部类型。 */
@@ -26,24 +27,60 @@ function escapeTypstString(text: string): string {
 }
 
 /** 与 Rust default_typst_source 保持一致，文档级设置不进入正文画布。 */
-export function preambleFromSettings(settings: Settings, title: string): string[] {
-  const fonts = Array.from(
-    new Set([settings.defaultFont, 'SimSun', 'Noto Serif CJK SC']),
-  ).map((f) => `"${escapeTypstString(f)}"`);
+export function preambleFromSettings(
+  settings: Settings,
+  title: string,
+  installed?: string[],
+): string[] {
+  const fonts = installed && installed.length > 0
+    ? resolveFontChain(settings.defaultFont, installed)
+    : Array.from(new Set([settings.defaultFont, ...CANONICAL_FALLBACK_CHAIN]));
   const arg = settings.defaultFontSizeArg;
   const argStr = Number.isInteger(arg) ? arg.toFixed(0) : arg.toFixed(1);
+  const textLines = fonts.length > 0
+    ? [
+        '#set text(',
+        `  font: (${fonts.map((f) => `"${escapeTypstString(f)}"`).join(', ')}),`,
+        '  lang: "zh",',
+        '  region: "CN",',
+        `  size: zh(${argStr}),`,
+        ')',
+      ]
+    : [
+        '#set text(',
+        '  lang: "zh",',
+        '  region: "CN",',
+        `  size: zh(${argStr}),`,
+        ')',
+      ];
   return [
     '#import "@preview/pointless-size:0.1.3": zh, zihao',
     `#set document(title: "${escapeTypstString(title)}")`,
     `#set page(paper: "${settings.paper}", margin: (x: ${settings.marginX}cm, y: ${settings.marginY}cm))`,
-    '#set text(',
-    `  font: (${fonts.join(', ')}),`,
-    '  lang: "zh",',
-    '  region: "CN",',
-    `  size: zh(${argStr}),`,
-    ')',
+    ...textLines,
     '#set par(justify: true, first-line-indent: (amount: 2em, all: true))',
   ];
+}
+
+/**
+ * 清理已有 preamble 中不存在的字体名（老文档/旧设置可能写了本机没有的字体），
+ * 保证传给 Typst 的 font 元组中每一项都真实存在。
+ */
+export function sanitizePreambleFonts(preamble: string[], installed: string[]): string[] {
+  if (!installed || installed.length === 0) return preamble;
+  const joined = preamble.join('\n');
+  const fontMatch = /font:\s*\(\s*"([^"]+)"/.exec(joined) ?? /font:\s*"([^"]+)"/.exec(joined);
+  if (!fontMatch) return preamble;
+  const preferred = fontMatch[1];
+  const chain = resolveFontChain(preferred, installed);
+  if (chain.length === 0) {
+    // 没有任何可用字体：删去 font 行，让 Typst 使用内置默认字体而不是产生 unknown font family 警告
+    return preamble.filter((line) => !/^\s*font:\s*/.test(line));
+  }
+  const tuple = chain.map((f) => `"${escapeTypstString(f)}"`).join(', ');
+  return preamble.map((line) =>
+    /^\s*font:\s*/.test(line) ? `  font: (${tuple}),` : line,
+  );
 }
 
 /** 文档级字体/字号/纸张配置（从 preamble 读取，作为无显式 mark 时的默认值）。 */
@@ -62,9 +99,12 @@ export function applySettingsToPreamble(
   preamble: string[],
   settings: Settings,
   title: string,
+  installed?: string[],
 ): string[] {
-  const base = preambleFromSettings(settings, title);
-  const newTextBlock = base.filter((_, i) => i >= 4 && i <= 9); // '#set text(' ... ')'
+  const base = preambleFromSettings(settings, title, installed);
+  const startText = base.findIndex((l) => l.trim() === '#set text(');
+  const endText = base.findIndex((l) => l.trim() === ')');
+  const newTextBlock = base.slice(startText, endText + 1);
   const newPageLine = base.find((l) => l.startsWith('#set page('))!;
   const out: string[] = [];
   let i = 0;
@@ -99,13 +139,17 @@ export function applySettingsToPreamble(
 export function documentTypographyFromPreamble(
   preamble: string[],
   settings: Settings,
+  installed?: string[],
 ): DocumentTypography {
   const joined = preamble.join('\n');
   const fontMatch = /font:\s*\(\s*"([^"]+)"/.exec(joined)
     ?? /font:\s*"([^"]+)"/.exec(joined);
   const zhMatch = /size:\s*zh\(([\d.]+)\)/.exec(joined);
   const ptMatch = /size:\s*([\d.]+)pt/.exec(joined);
-  const font = fontMatch?.[1] ?? settings.defaultFont;
+  const rawFont = fontMatch?.[1] ?? settings.defaultFont;
+  const font = installed && installed.length > 0
+    ? (resolveFontFamily(rawFont, installed) ?? resolveFontFamily(settings.defaultFont, installed) ?? rawFont)
+    : rawFont;
   const zhArg = zhMatch ? Number(zhMatch[1]) : null;
   const pt = zhArg != null
     ? (ZIHAO_OPTIONS.find((o) => o.arg === zhArg)?.pt ?? 10.5)

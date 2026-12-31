@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/core';
 import { buildSizeOptions } from '../editor/typstModel';
+import { buildFontChoices, resolveFontFamily } from '../services/fonts';
 import type { SelectionState } from '../editor/selection';
 import type { BackstageSection } from '../pages/BackstagePage';
 import { WordIcon, type WordIconName } from './FluentIcons';
@@ -129,9 +130,22 @@ export function Ribbon(props: RibbonProps) {
   const [formatPainter, setFormatPainter] = useState(false);
   const paintedMarks = useRef<readonly { type: string; attrs: Record<string, unknown> }[]>([]);
 
-  const fontChoices = Array.from(
-    new Set([selection.font, 'DengXian', '等线（中文正文）', 'SimSun', 'Noto Serif CJK SC', ...props.fonts]),
-  ).filter((f) => f !== '混合');
+  // 字体下拉只列真实安装字体 + 当前值；不再硬编码本机可能不存在的 Noto Serif CJK SC。
+  const fontChoices = buildFontChoices(selection.font, props.fonts);
+
+  const applyFontFamily = (requested: string) => {
+    if (!requested) return;
+    if (props.fonts.length > 0) {
+      const resolved = resolveFontFamily(requested, props.fonts);
+      if (!resolved) {
+        props.onNotify(`本机未安装字体「${requested}」，已保持当前字体`);
+        return;
+      }
+      chain()?.setMark('textStyle', { fontFamily: resolved }).run();
+      return;
+    }
+    chain()?.setMark('textStyle', { fontFamily: requested }).run();
+  };
 
   const applySize = (value: string) => {
     const opt = SIZE_OPTIONS.find((o) => o.value === value);
@@ -278,7 +292,7 @@ export function Ribbon(props: RibbonProps) {
                   title="字体"
                   value={selection.font === '混合' ? '' : selection.font}
                   disabled={readonly}
-                  onChange={(e) => chain()?.setMark('textStyle', { fontFamily: e.target.value }).run()}
+                  onChange={(e) => applyFontFamily(e.target.value)}
                 >
                   {selection.font === '混合' && <option value="">混合</option>}
                   {fontChoices.map((f) => <option key={f} value={f}>{f}</option>)}

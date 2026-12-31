@@ -16,6 +16,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StartPage } from './pages/StartPage';
 import type { RecentTab } from './components/RecentFilesList';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from './services/defaults';
+import { sanitizeDefaultFont } from './services/fonts';
 import { bridge } from './services';
 import type {
   DocumentFile,
@@ -103,9 +104,18 @@ export default function App() {
           bridge.getShortcuts(),
           bridge.listRecoverableDrafts(),
         ]);
+        // 旧配置可能保存了本机不存在的字体（如 Noto Serif CJK SC），加载时统一校验回退。
+        const safeFont = sanitizeDefaultFont(loadedSettings.defaultFont, loadedFonts);
+        const nextSettings =
+          safeFont === loadedSettings.defaultFont
+            ? loadedSettings
+            : { ...loadedSettings, defaultFont: safeFont };
+        if (safeFont !== loadedSettings.defaultFont) {
+          void bridge.saveSettings(nextSettings).catch(() => {});
+        }
         // 同步主题缓存到渲染前脚本，保证桌面态重启不闪浅色
-        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(loadedSettings));
-        setSettings(loadedSettings);
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings));
+        setSettings(nextSettings);
         setFonts(loadedFonts);
         setRecent(loadedRecent);
         setShortcuts(loadedShortcuts);
@@ -445,42 +455,44 @@ export default function App() {
             />
           )}
           {view !== 'backstage' && view !== 'editor' && (
-            <WordStartNav
-              view={view}
-              onStart={() => setView('start')}
-              onNew={() => void handleNewBlank()}
-              onOpen={() => setOpenRequest((n) => n + 1)}
-              onAccount={() => setView('about')}
-              onOptions={() => setView('options')}
-            />
+            <>
+              <WordStartNav
+                view={view}
+                onStart={() => setView('start')}
+                onNew={() => void handleNewBlank()}
+                onOpen={() => setOpenRequest((n) => n + 1)}
+                onAccount={() => setView('about')}
+                onOptions={() => setView('options')}
+              />
+              <main className={`main word-main${view === 'start' ? ' word-main-start' : ' word-main-padded'}`}>
+                {view === 'start' && (
+                  <StartPage
+                    recent={recent}
+                    openRequest={openRequest}
+                    onNewBlank={() => void handleNewBlank()}
+                    onOpenPath={(path) => void handleOpenFromRecent(path)}
+                    onPickFile={() => void handlePickFile()}
+                    onClearRecent={() => void clearRecent()}
+                  />
+                )}
+                {view === 'options' && (
+                  <SettingsPage
+                    settings={settings}
+                    fonts={fonts}
+                    hasActiveDocument={activeDoc !== null}
+                    onChange={updateSettings}
+                    onApplyToCurrent={applyToCurrentDocument}
+                    onClearRecent={() => void clearRecent()}
+                    onCleanupSnapshots={() => void cleanupSnapshots()}
+                    onShowShortcuts={() => setDialog('shortcuts')}
+                    onShowNotice={() => setDialog('notice')}
+                    onClose={() => setView('start')}
+                  />
+                )}
+                {view === 'about' && <AboutPage onShowNotice={() => setDialog('notice')} />}
+              </main>
+            </>
           )}
-          <main className="main">
-            {view === 'start' && (
-              <StartPage
-                recent={recent}
-                openRequest={openRequest}
-                onNewBlank={() => void handleNewBlank()}
-                onOpenPath={(path) => void handleOpenFromRecent(path)}
-                onPickFile={() => void handlePickFile()}
-                onClearRecent={() => void clearRecent()}
-              />
-            )}
-            {view === 'options' && (
-              <SettingsPage
-                settings={settings}
-                fonts={fonts}
-                hasActiveDocument={activeDoc !== null}
-                onChange={updateSettings}
-                onApplyToCurrent={applyToCurrentDocument}
-                onClearRecent={() => void clearRecent()}
-                onCleanupSnapshots={() => void cleanupSnapshots()}
-                onShowShortcuts={() => setDialog('shortcuts')}
-                onShowNotice={() => setDialog('notice')}
-                onClose={() => setView('start')}
-              />
-            )}
-            {view === 'about' && <AboutPage onShowNotice={() => setDialog('notice')} />}
-          </main>
           {(view === 'editor' || view === 'backstage') && activeDoc && (
             <div className={`editor-mount${view === 'backstage' ? ' hidden' : ''}`}>
               <EditorPage

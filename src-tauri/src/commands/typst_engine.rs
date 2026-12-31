@@ -139,20 +139,38 @@ impl World for TypstWorld {
     }
 }
 
-fn compile_document(
-    source: String,
-    assets_dir: Option<PathBuf>,
-) -> (Option<PagedDocument>, Vec<String>) {
+struct CompileOutput {
+    doc: Option<PagedDocument>,
+    warnings: Vec<String>,
+    errors: Vec<String>,
+}
+
+fn compile_document(source: String, assets_dir: Option<PathBuf>) -> CompileOutput {
     let world = TypstWorld::new(source, assets_dir);
     let Warned { output, warnings } = typst::compile::<PagedDocument>(&world);
-    let mut diagnostics: Vec<String> = warnings.iter().map(|w| w.message.to_string()).collect();
+    let warning_messages: Vec<String> = warnings.iter().map(|w| w.message.to_string()).collect();
     match output {
-        Ok(doc) => (Some(doc), diagnostics),
-        Err(errors) => {
-            diagnostics.extend(errors.iter().map(|e| e.message.to_string()));
-            (None, diagnostics)
-        }
+        Ok(doc) => CompileOutput {
+            doc: Some(doc),
+            warnings: warning_messages,
+            errors: Vec::new(),
+        },
+        Err(errors) => CompileOutput {
+            doc: None,
+            warnings: warning_messages,
+            errors: errors.iter().map(|e| e.message.to_string()).collect(),
+        },
     }
+}
+
+/// 以 Typst 实际能加载到的字体族为准，供字体下拉、设置校验与默认值回退使用。
+pub(crate) fn installed_font_families() -> Vec<String> {
+    let fonts = cached_fonts();
+    let mut set = std::collections::BTreeSet::new();
+    for (family, _) in fonts.book.families() {
+        set.insert(family.to_string());
+    }
+    set.into_iter().collect()
 }
 
 fn dir_from_option(assets_dir: Option<String>) -> Option<PathBuf> {
@@ -167,8 +185,14 @@ pub fn compile_preview(
     source: String,
     assets_dir: Option<String>,
 ) -> Result<CompileResult, String> {
-    let (doc, diagnostics) = compile_document(source, dir_from_option(assets_dir));
-    match doc {
+    let result = compile_document(source, dir_from_option(assets_dir));
+    let diagnostics: Vec<String> = result
+        .errors
+        .iter()
+        .chain(result.warnings.iter())
+        .cloned()
+        .collect();
+    match result.doc {
         Some(document) => {
             let page_count = document.pages.len();
             let svg = typst_svg::svg_merged(&document, Abs::pt(12.0));
@@ -176,6 +200,8 @@ pub fn compile_preview(
                 ok: true,
                 svg: Some(svg),
                 diagnostics,
+                errors: result.errors,
+                warnings: result.warnings,
                 page_count,
             })
         }
@@ -183,6 +209,8 @@ pub fn compile_preview(
             ok: false,
             svg: None,
             diagnostics,
+            errors: result.errors,
+            warnings: result.warnings,
             page_count: 0,
         }),
     }
@@ -206,8 +234,13 @@ pub fn export_pdf(
     target_path: String,
     assets_dir: Option<String>,
 ) -> Result<ExportResult, String> {
-    let (doc, _diagnostics) = compile_document(source, dir_from_option(assets_dir));
-    let document = doc.ok_or_else(|| "Typst 编译失败，无法导出 PDF（请查看预览诊断）".to_string())?;
+    let result = compile_document(source, dir_from_option(assets_dir));
+    let document = result.doc.ok_or_else(|| {
+        format!(
+            "Typst 编译失败，无法导出 PDF：{}",
+            result.errors.join("；")
+        )
+    })?;
     let bytes = source_result_bytes(typst_pdf::pdf(&document, &PdfOptions::default()))?;
     let path = Path::new(&target_path);
     if let Some(parent) = path.parent() {
@@ -261,8 +294,10 @@ pub fn export_svg_preview(
     target_path: String,
     assets_dir: Option<String>,
 ) -> Result<String, String> {
-    let (doc, diagnostics) = compile_document(source, dir_from_option(assets_dir));
-    let doc = doc.ok_or_else(|| format!("编译失败: {:?}", diagnostics))?;
+    let result = compile_document(source, dir_from_option(assets_dir));
+    let doc = result
+        .doc
+        .ok_or_else(|| format!("编译失败: {}", result.errors.join("；")))?;
     let svg = typst_svg::svg_merged(&doc, Abs::pt(12.0));
     std::fs::write(&target_path, svg).map_err(|e| format!("写入 SVG 失败: {e}"))?;
     Ok(target_path)
@@ -291,9 +326,14 @@ mod tests {
     #[test]
     fn real_typst_compiles_chinese_defaults_offline() {
         let source = crate::commands::settings::default_typst_source("测试文档", &Settings::default());
-        let (doc, diagnostics) = compile_document(source, None);
-        assert!(doc.is_some(), "Typst 编译失败: {:?}", diagnostics);
-        let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
+        let out = compile_document(source, None);
+        assert!(out.doc.is_some(), "Typst 编译失败: {:?}", out.errors);
+        assert!(
+            !out.warnings.iter().any(|w| w.contains("unknown font family")),
+            "默认字体链不应产生未知字体警告: {:?}",
+            out.warnings
+        );
+        let svg = typst_svg::svg_merged(&out.doc.unwrap(), Abs::pt(12.0));
         assert!(svg.contains("<svg"), "未生成 SVG 预览");
         assert!(svg.contains("path") || svg.contains("text"), "SVG 内容为空");
     }
@@ -302,9 +342,9 @@ mod tests {
     fn real_typst_renders_chinese_table() {
         let mut source = crate::commands::settings::default_typst_source("表格测试", &Settings::default());
         source.push_str("#table(\n  columns: 2,\n  [姓名], [成绩],\n  [张三], [95],\n)\n");
-        let (doc, diagnostics) = compile_document(source, None);
-        assert!(doc.is_some(), "中文表格编译失败: {:?}", diagnostics);
-        let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
+        let out = compile_document(source, None);
+        assert!(out.doc.is_some(), "中文表格编译失败: {:?}", out.errors);
+        let svg = typst_svg::svg_merged(&out.doc.unwrap(), Abs::pt(12.0));
         assert!(svg.contains("<svg"), "表格未生成 SVG");
     }
 
@@ -329,16 +369,30 @@ mod tests {
         }
         source.push_str(")\n");
 
-        let (doc, diagnostics) = compile_document(source, Some(dir.clone()));
-        assert!(doc.is_some(), "图片/表格往返编译失败: {:?}", diagnostics);
+        let out = compile_document(source, Some(dir.clone()));
+        assert!(out.doc.is_some(), "图片/表格往返编译失败: {:?}", out.errors);
         assert!(
-            !diagnostics.iter().any(|d| d.starts_with("error")),
+            out.errors.is_empty(),
             "图片/表格往返出现编译错误: {:?}",
-            diagnostics
+            out.errors
         );
-        let svg = typst_svg::svg_merged(&doc.unwrap(), Abs::pt(12.0));
+        let svg = typst_svg::svg_merged(&out.doc.unwrap(), Abs::pt(12.0));
         assert!(svg.contains("<svg"), "未生成 SVG");
         assert!(svg.contains("<image"), "图片未在预览中可见");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_preferred_font_is_sanitized_before_typst() {
+        let mut settings = Settings::default();
+        settings.default_font = "Noto Serif CJK SC".into();
+        let source = crate::commands::settings::default_typst_source("字体回退", &settings);
+        let out = compile_document(source, None);
+        assert!(out.doc.is_some(), "字体回退后应可编译: {:?}", out.errors);
+        assert!(
+            !out.warnings.iter().any(|w| w.contains("unknown font family")),
+            "不存在的首选字体不应传给 Typst: {:?}",
+            out.warnings
+        );
     }
 }

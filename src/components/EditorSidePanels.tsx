@@ -117,7 +117,8 @@ interface SidePanelProps {
   comments: CommentItem[];
   suggestions: SuggestionItem[];
   previewSvg: string | null;
-  diagnostics: string[];
+  errors: string[];
+  warnings: string[];
   compileOk: boolean;
   onAddComment: () => void;
   onDeleteComment: (id: string) => void;
@@ -141,7 +142,8 @@ export function SidePanel({
   comments,
   suggestions,
   previewSvg,
-  diagnostics,
+  errors,
+  warnings,
   compileOk,
   onAddComment,
   onDeleteComment,
@@ -236,19 +238,34 @@ export function SidePanel({
 
         {tab === 'preview' && (
           <>
-            <div className="item-meta" style={{ marginBottom: 8 }}>
-              Typst 实时编译 {compileOk ? '✓ 成功' : '✕ 有诊断'}
+            <div
+              className={`preview-status${compileOk ? ' is-ok' : ' is-error'}`}
+              style={{ marginBottom: 8 }}
+              role="status"
+            >
+              {compileOk
+                ? warnings.length > 0
+                  ? `Typst 实时编译 ✓ 成功（${warnings.length} 条警告）`
+                  : 'Typst 实时编译 ✓ 成功'
+                : `Typst 实时编译 ✕ 失败（${errors.length} 个错误）`}
             </div>
-            {diagnostics.length > 0 && (
-              <div className="panel-item" style={{ borderColor: '#e0a800', background: '#fff9e6' }}>
-                {diagnostics.map((d, i) => <div key={i}>{d}</div>)}
+            {errors.length > 0 && (
+              <div className="preview-diagnostics is-error" role="alert">
+                <strong>错误（预览保留上次成功结果）</strong>
+                {errors.map((d, i) => <div key={i}>{d}</div>)}
+              </div>
+            )}
+            {warnings.length > 0 && (
+              <div className="preview-diagnostics is-warning">
+                <strong>警告（不影响预览生成）</strong>
+                {warnings.map((d, i) => <div key={i}>{d}</div>)}
               </div>
             )}
             {previewSvg ? (
               <div className="preview-svg" dangerouslySetInnerHTML={{ __html: previewSvg }} />
             ) : (
               <div className="empty-state" style={{ padding: 14 }}>
-                {compileOk ? '正在生成预览…' : '保留上次成功预览；修复编译错误后自动刷新'}
+                {compileOk ? '正在生成预览…' : '暂无成功预览；修复编译错误后自动刷新'}
               </div>
             )}
           </>
