@@ -5,6 +5,8 @@ import type { EditMode, RibbonTab } from '../components/Ribbon';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
 import type { HeadingEntry, NavTab, SideTab } from '../components/EditorSidePanels';
 import { createEditorKernel } from '../editor/EditorKernel';
+import { computeSelectionState } from '../editor/selection';
+import type { SelectionState } from '../editor/selection';
 import {
   applySettingsToPreamble,
   documentTypographyFromPreamble,
@@ -56,6 +58,7 @@ export function EditorPage({
 }: EditorPageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
+  const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
   const initial = useMemo(() => parseTypstToModel(doc.content), [doc.content]);
   const docTitle = doc.name.replace(/\.typz?$/i, '');
@@ -66,6 +69,8 @@ export function EditorPage({
     () => documentTypographyFromPreamble(preamble, settings),
     [preamble, settings],
   );
+  const typographyRef = useRef(docTypography);
+  typographyRef.current = docTypography;
 
   // 「应用到当前文档」：重写文档级 #set text/#set page，并立即触发预览重编译
   useEffect(() => {
@@ -98,6 +103,12 @@ export function EditorPage({
   const [wordCount, setWordCount] = useState(0);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
   const [editorTick, setEditorTick] = useState(0);
+  const [selection, setSelection] = useState<SelectionState>(() => computeSelectionState(null, docTypography));
+
+  // 文档默认字体/字号变化时同步选区兜底显示
+  useEffect(() => {
+    setSelection(computeSelectionState(editorRef.current, docTypography));
+  }, [docTypography]);
 
   const sidecar = useCallback((): SidecarData | null => {
     if (comments.length === 0 && suggestions.length === 0 && mode === 'edit') return null;
@@ -115,18 +126,24 @@ export function EditorPage({
     const editor = createEditorKernel({
       element: hostRef.current,
       content: initial.doc,
-      editable: mode !== 'view' && mode !== 'review',
+      editable: mode !== 'view',
       onUpdate: () => {
         setDirty(true);
         setSaveStatus('未保存');
         setEditorTick((n) => n + 1);
       },
+      onTransaction: () => {
+        setSelection(computeSelectionState(editor, typographyRef.current));
+      },
     });
     editorRef.current = editor;
+    setEditorInstance(editor);
+    setSelection(computeSelectionState(editor, typographyRef.current));
     setEditorTick((n) => n + 1);
     return () => {
       editor.destroy();
       editorRef.current = null;
+      setEditorInstance(null);
     };
     // 仅随文档路径重建；同一文档的切换模式用下方 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -386,7 +403,8 @@ export function EditorPage({
   return (
     <div className="editor-shell">
       <Ribbon
-        editor={editorRef.current}
+        editor={editorInstance}
+        selection={selection}
         tab={ribbonTab}
         onTabChange={setRibbonTab}
         fonts={fonts}
@@ -494,7 +512,18 @@ export function EditorPage({
             <div className="editor-statusbar">
               <span>第 1 页 / 共 {pageCount} 页</span>
               <span>{wordCount} 字</span>
-              <span>{mode === 'edit' ? '编辑' : mode === 'review' ? '审阅' : '只读查看'}</span>
+              <span>{selection.style}</span>
+              <span>{selection.font === '混合' ? '字体：混合' : `字体：${selection.font}`}</span>
+              <span>字号：{selection.sizeLabel}</span>
+              <span>
+                {[
+                  selection.bold ? '加粗' : '',
+                  selection.italic ? '斜体' : '',
+                  selection.underline ? '下划线' : '',
+                  selection.strike ? '删除线' : '',
+                ].filter(Boolean).join(' / ') || '常规'}
+              </span>
+              <span>{mode === 'edit' ? '编辑' : mode === 'review' ? '审阅（修订）' : '只读查看'}</span>
               <span className="status-spacer" />
               <span>缩放 {zoom}%</span>
               <span>{saveStatus}</span>

@@ -1,11 +1,13 @@
 import type { Editor } from '@tiptap/core';
 import { buildSizeOptions } from '../editor/typstModel';
+import type { SelectionState } from '../editor/selection';
 
 export type RibbonTab = 'home' | 'insert' | 'view' | 'review';
 export type EditMode = 'edit' | 'review' | 'view';
 
 interface RibbonProps {
   editor: Editor | null;
+  selection: SelectionState;
   tab: RibbonTab;
   onTabChange: (tab: RibbonTab) => void;
   fonts: string[];
@@ -59,14 +61,26 @@ function Tool({
 }
 
 export function Ribbon(props: RibbonProps) {
-  const { editor, tab, onTabChange, mode } = props;
+  const { editor, selection, tab, onTabChange, mode } = props;
   const readonly = mode === 'view';
   const chain = () => editor?.chain().focus();
 
-  const currentFont = String(editor?.getAttributes('textStyle')?.fontFamily ?? 'DengXian');
   const fontChoices = Array.from(
-    new Set([currentFont, 'DengXian', 'SimSun', 'Noto Serif CJK SC', ...props.fonts]),
-  );
+    new Set([selection.font, 'DengXian', 'SimSun', 'Noto Serif CJK SC', ...props.fonts]),
+  ).filter((f) => f !== '混合');
+
+  const applySize = (value: string) => {
+    const opt = SIZE_OPTIONS.find((o) => o.value === value);
+    if (!opt) return;
+    chain()
+      ?.setMark('textStyle', {
+        fontSize: `${opt.pt ?? 10.5}pt`,
+        ...(opt.mode === 'zh' ? { zhArg: opt.arg } : { zhArg: null }),
+        color: selection.color === '混合' ? null : selection.color,
+        ...(selection.font === '混合' ? {} : { fontFamily: selection.font }),
+      })
+      .run();
+  };
 
   return (
     <>
@@ -111,67 +125,64 @@ export function Ribbon(props: RibbonProps) {
               <select
                 aria-label="字体"
                 title="字体"
-                value={currentFont}
+                value={selection.font === '混合' ? '' : selection.font}
                 disabled={readonly}
-                onChange={(e) => chain()?.setMark('textStyle', { fontFamily: e.target.value }).run()}
+                onChange={(e) =>
+                  chain()?.setMark('textStyle', { fontFamily: e.target.value }).run()
+                }
               >
+                {selection.font === '混合' && <option value="">混合</option>}
                 {fontChoices.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
               <select
                 aria-label="字号"
                 title="字号（中文号数 + pt）"
-                defaultValue="zh:5"
+                value={selection.sizeValue}
                 disabled={readonly}
-                onChange={(e) => {
-                  const opt = SIZE_OPTIONS.find((o) => o.value === e.target.value);
-                  if (!opt) return;
-                  chain()?.setMark('textStyle', {
-                    fontSize: `${opt.pt ?? 10.5}pt`,
-                    ...(opt.mode === 'zh' ? { zhArg: opt.arg } : {}),
-                  }).run();
-                }}
+                onChange={(e) => applySize(e.target.value)}
               >
+                {selection.sizeValue === '混合' && <option value="混合">混合</option>}
                 {SIZE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
 
             <div className="ribbon-group">
-              <Tool label="加粗" disabled={readonly} active={editor?.isActive('bold')} onClick={() => chain()?.toggleBold().run()}><b>B</b></Tool>
-              <Tool label="倾斜" disabled={readonly} active={editor?.isActive('italic')} onClick={() => chain()?.toggleItalic().run()}><i>I</i></Tool>
-              <Tool label="下划线" disabled={readonly} active={editor?.isActive('underline')} onClick={() => chain()?.toggleUnderline().run()}><u>U</u></Tool>
-              <Tool label="删除线" disabled={readonly} active={editor?.isActive('strike')} onClick={() => chain()?.toggleStrike().run()}><s>S</s></Tool>
+              <Tool label="加粗" disabled={readonly} active={selection.bold} onClick={() => chain()?.toggleBold().run()}><b>B</b></Tool>
+              <Tool label="倾斜" disabled={readonly} active={selection.italic} onClick={() => chain()?.toggleItalic().run()}><i>I</i></Tool>
+              <Tool label="下划线" disabled={readonly} active={selection.underline} onClick={() => chain()?.toggleUnderline().run()}><u>U</u></Tool>
+              <Tool label="删除线" disabled={readonly} active={selection.strike} onClick={() => chain()?.toggleStrike().run()}><s>S</s></Tool>
               <input
                 type="color"
                 title="字体颜色"
                 disabled={readonly}
-                defaultValue="#1f1f1f"
+                value={selection.color}
                 onChange={(e) => chain()?.setColor(e.target.value).run()}
               />
-              <Tool label="突出显示" disabled={readonly} active={editor?.isActive('highlight')} onClick={() => chain()?.toggleHighlight().run()}>🖍</Tool>
+              <Tool label="突出显示" disabled={readonly} active={selection.highlight} onClick={() => chain()?.toggleHighlight().run()}>🖍</Tool>
               <span className="ribbon-group-label">字体</span>
             </div>
 
             <div className="ribbon-group">
-              <Tool label="左对齐" active={editor?.isActive({ textAlign: 'left' })} onClick={() => chain()?.setTextAlign('left').run()}>≡</Tool>
-              <Tool label="居中" active={editor?.isActive({ textAlign: 'center' })} onClick={() => chain()?.setTextAlign('center').run()}>≣</Tool>
-              <Tool label="右对齐" active={editor?.isActive({ textAlign: 'right' })} onClick={() => chain()?.setTextAlign('right').run()}>⇒</Tool>
-              <Tool label="两端对齐" active={editor?.isActive({ textAlign: 'justify' })} onClick={() => chain()?.setTextAlign('justify').run()}>☷</Tool>
+              <Tool label="左对齐" active={selection.align === 'left'} onClick={() => chain()?.setTextAlign('left').run()}>≡</Tool>
+              <Tool label="居中" active={selection.align === 'center'} onClick={() => chain()?.setTextAlign('center').run()}>≣</Tool>
+              <Tool label="右对齐" active={selection.align === 'right'} onClick={() => chain()?.setTextAlign('right').run()}>⇒</Tool>
+              <Tool label="两端对齐" active={selection.align === 'justify'} onClick={() => chain()?.setTextAlign('justify').run()}>☷</Tool>
               <span className="ribbon-group-label">段落</span>
             </div>
 
             <div className="ribbon-group">
-              <Tool label="项目符号" disabled={readonly} active={editor?.isActive('bulletList')} onClick={() => chain()?.toggleBulletList().run()}>• 列表</Tool>
-              <Tool label="编号" disabled={readonly} active={editor?.isActive('orderedList')} onClick={() => chain()?.toggleOrderedList().run()}>1. 列表</Tool>
+              <Tool label="项目符号" disabled={readonly} active={selection.bulletList} onClick={() => chain()?.toggleBulletList().run()}>• 列表</Tool>
+              <Tool label="编号" disabled={readonly} active={selection.orderedList} onClick={() => chain()?.toggleOrderedList().run()}>1. 列表</Tool>
               <Tool label="减少缩进" disabled={readonly} onClick={() => chain()?.liftListItem('listItem').run()}>⇤</Tool>
               <Tool label="增加缩进" disabled={readonly} onClick={() => chain()?.sinkListItem('listItem').run()}>⇥</Tool>
               <span className="ribbon-group-label">列表</span>
             </div>
 
             <div className="ribbon-group">
-              <Tool label="正文" disabled={readonly} onClick={() => chain()?.setParagraph().unsetAllMarks().run()}>正文</Tool>
-              <Tool label="标题 1" disabled={readonly} active={editor?.isActive('heading', { level: 1 })} onClick={() => chain()?.toggleHeading({ level: 1 }).run()}>标题 1</Tool>
-              <Tool label="标题 2" disabled={readonly} active={editor?.isActive('heading', { level: 2 })} onClick={() => chain()?.toggleHeading({ level: 2 }).run()}>标题 2</Tool>
-              <Tool label="标题 3" disabled={readonly} active={editor?.isActive('heading', { level: 3 })} onClick={() => chain()?.toggleHeading({ level: 3 }).run()}>标题 3</Tool>
+              <Tool label="正文" disabled={readonly} active={selection.style === '正文'} onClick={() => chain()?.setParagraph().run()}>正文</Tool>
+              <Tool label="标题 1" disabled={readonly} active={selection.style === '标题 1'} onClick={() => chain()?.setHeading({ level: 1 }).run()}>标题 1</Tool>
+              <Tool label="标题 2" disabled={readonly} active={selection.style === '标题 2'} onClick={() => chain()?.setHeading({ level: 2 }).run()}>标题 2</Tool>
+              <Tool label="标题 3" disabled={readonly} active={selection.style === '标题 3'} onClick={() => chain()?.setHeading({ level: 3 }).run()}>标题 3</Tool>
               <Tool label="清除格式" disabled={readonly} onClick={() => chain()?.unsetAllMarks().clearNodes().run()}>清除格式</Tool>
               <span className="ribbon-group-label">样式</span>
             </div>
@@ -223,13 +234,13 @@ export function Ribbon(props: RibbonProps) {
           <>
             <div className="ribbon-group">
               <Tool label="新建批注" disabled={readonly} onClick={props.onAddComment}>💬 新建批注</Tool>
-              <Tool label="修订建议：插入" active={mode === 'review'} disabled={readonly} onClick={() => props.onModeChange('review')}>
-                审阅模式
+              <Tool label="修订模式：可正常编辑并记录改动" active={mode === 'review'} disabled={readonly} onClick={() => props.onModeChange('review')}>
+                修订模式
               </Tool>
               <Tool label="查看模式（只读）" active={mode === 'view'} onClick={() => props.onModeChange('view')}>
                 只读查看
               </Tool>
-              <span className="ribbon-group-label">建议在右侧「审阅」栏逐条接受/拒绝</span>
+              <span className="ribbon-group-label">插入显示下划线、删除显示删除线；逐条接受/拒绝</span>
             </div>
           </>
         )}

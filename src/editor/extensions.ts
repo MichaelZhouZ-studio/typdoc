@@ -72,6 +72,35 @@ export const SuggestionMark = Mark.create({
   },
 });
 
+/**
+ * TipTap 3 的 TextStyle 本身不声明任何属性；若直接 setMark('textStyle', {fontFamily, fontSize, zhArg})，
+ * ProseMirror 会按 schema 静默丢弃这些属性。这里显式声明并渲染到 DOM，使字体/字号选区状态可写回模型。
+ */
+export const TypstTextStyle = TextStyle.extend({
+  addAttributes() {
+    return {
+      fontFamily: {
+        default: null,
+        parseHTML: (element) => element.style.fontFamily?.replace(/^["']|["']$/g, '') || null,
+        renderHTML: (attrs) => (attrs.fontFamily ? { style: `font-family: "${attrs.fontFamily}"` } : {}),
+      },
+      fontSize: {
+        default: null,
+        parseHTML: (element) => element.style.fontSize || null,
+        renderHTML: (attrs) => (attrs.fontSize ? { style: `font-size: ${attrs.fontSize}` } : {}),
+      },
+      zhArg: {
+        default: null,
+        parseHTML: (element) => {
+          const raw = element.getAttribute('data-zh-arg');
+          return raw ? Number(raw) : null;
+        },
+        renderHTML: (attrs) => (attrs.zhArg != null ? { 'data-zh-arg': String(attrs.zhArg) } : {}),
+      },
+    };
+  },
+});
+
 export const TypstImage = Image.extend({
   addAttributes() {
     return {
@@ -84,7 +113,7 @@ export const TypstImage = Image.extend({
 export function editorExtensions() {
   return [
     StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
-    TextStyle,
+    TypstTextStyle,
     Color,
     Highlight.configure({ multicolor: false }),
     Underline,

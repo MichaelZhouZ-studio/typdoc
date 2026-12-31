@@ -1,13 +1,15 @@
 /**
- * TypDoc 编辑内核（v0.0.2 / v0.0.3）：TipTap / ProseMirror 真实编辑器。
+ * TypDoc 编辑内核（v0.0.2 / v0.0.3 修复轮）：TipTap / ProseMirror 真实编辑器。
  *
  * 分层约定：
  * - 文档模型（TipTap JSON）为编辑真源；`.typ` 为可互操作主文件/导出，
- *   由 typstModel.ts 序列化生成；复杂状态（批注/建议/锚点）存 `.typz` sidecar。
+ *   由 typstModel.ts 序列化生成；复杂状态（批注/修订/锚点）存 `.typz` sidecar。
  * - 非建模内容使用 verbatimBlock 原样保留。
+ * - 选区状态与 Ribbon/状态栏由 selection.ts 统一计算，不各自读取。
  */
 import { Editor } from '@tiptap/core';
 import type { JSONContent } from '@tiptap/core';
+import type { Transaction } from '@tiptap/pm/state';
 import { editorExtensions } from './extensions';
 
 export interface EditorKernelOptions {
@@ -15,6 +17,7 @@ export interface EditorKernelOptions {
   content: JSONContent;
   editable?: boolean;
   onUpdate?: (json: JSONContent) => void;
+  onTransaction?: (transaction: Transaction) => void;
 }
 
 export function createEditorKernel(options: EditorKernelOptions): Editor {
@@ -24,6 +27,7 @@ export function createEditorKernel(options: EditorKernelOptions): Editor {
     content: options.content,
     editable: options.editable ?? true,
     onUpdate: ({ editor }) => options.onUpdate?.(editor.getJSON()),
+    onTransaction: ({ transaction }) => options.onTransaction?.(transaction),
     editorProps: {
       attributes: {
         class: 'typdoc-editor',
