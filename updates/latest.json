@@ -1,10 +1,10 @@
 {
-  "version": "0.1.11",
-  "pub_date": "2027-01-01T03:56:22Z",
+  "version": "0.1.12",
+  "pub_date": "2027-01-01T05:04:11Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR3pBK01iRnZUdlJvalZZZHlVYml0dlNGd0Jib3ZRYXh3QzBodTBURkJucmM0MWc4VmtodGt2R1J1RDJEVW5mVkw2TklOUk9UeGMwUEsrbk9WTkJUdDJsZkhXRVgzWlFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzc1NzI5CWZpbGU6VHlwRG9jXzAuMS4xMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjExCkxkUmZ3Y2FwVlcwQ0V1OWhvRmZBRHF6b25UaVNPblFWcEQramszNUV1SDZ4Sjc5OENJM21pRnkxRUtSNFp6WFJROStLcXBZMktZQTRLVnAvMXZ5ZEJnPT0K",
-      "url": "https://github.com/MichaelZhouZ-studio/typdoc/releases/download/v0.1.11/TypDoc_0.1.11_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR3pBK01iRnZUdmQzeVM5MlVFSUFJMlJOQUlLdmtxdHNzN2hpbUV4bGw0YTFqenNDMEU5MGFDdExRc3ZVTC8yeUd2eGJlQ2lsSUlXMVJ1dy9LT25sTGNJWDlqOFVLSHdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzc5NzkzCWZpbGU6VHlwRG9jXzAuMS4xMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjEyCkV5Ry9OYlQxbCtNdUFTUHQwanJmdzRYS2JhaTJ2K0c1Mkcrdm5KcVl1blpLVmNhRHd6NzhWN2x2YkFMQkM3NEV2TmNkM2lWZWFvZ0pZU1NrcllmSEF3PT0K",
+      "url": "https://github.com/MichaelZhouZ-studio/typdoc/releases/download/v0.1.12/TypDoc_0.1.12_x64-setup.exe"
     }
   }
 }
