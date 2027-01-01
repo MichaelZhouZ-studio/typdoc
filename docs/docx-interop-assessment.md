@@ -1,6 +1,17 @@
-# `.docx ↔ .typz/.typ` 互操作：只读评估与下一轮设计（v0.1.6）
+# `.docx ↔ .typz/.typ` 互操作：评估、设计与实现状态（v0.1.11）
 
-> 本轮（v0.1.6）只做只读评估与设计，**不实现**。下一轮优先做最小闭环。
+> 本文件 v0.1.6 为只读评估与设计；**v0.1.11 已交付最小闭环**（见下方「实现状态」）。原设计正文保留作对照。
+
+## 0. 实现状态（v0.1.11，最小闭环 ✅）
+
+- **落地形态**：主路径 B（导入）与 C（导出）均以 **全 Rust 自研** 实现于 `src-tauri/src/commands/docx.rs`（零新第三方依赖：复用已有 `zip`/`quick-xml` 能力，不引入 `docx` npm 或 pandoc）。偏离原「纯 JS 写包」估算，但保持无外部依赖与离线可测，且导入模型直接进入既有 `serializeModelToTypst`/`parseTypstToModel` 幂等链。
+- **已实现（导入 `.docx → 模型`，direction `docx->model`）**：`word/document.xml`、`styles.xml`、`numbering.xml`、`_rels/document.xml.rels`、`footnotes.xml`、`media/*`；标题（Heading 样式名 / `outlineLvl`）、段落与对齐、run 标记（粗/斜/下划/删除/颜色/字号/高亮）、有序/无序/嵌套列表（递归装配）、引用、代码块、表格（`gridSpan`/`vMerge` → colspan/rowspan、表头行语义）、图片（`media` 写入 `assets/media/` + 题注）、分页符、脚注、超链接、行内/块级公式降级占位、嵌入对象降级占位并入报告。
+- **已实现（导出 `模型 → .docx`，direction `model->docx`）**：最小 OOXML 包（`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`、`word/styles.xml`、`word/numbering.xml`、`word/_rels/document.xml.rels`、`word/media/*`）；中文 UTF-8 往返、标题/粗斜下划删除、列表、表格（表头/合并格）、图片与题注、脚注、分页符。沿用既有 `.typz`/导出资产处理。
+- **转换报告**：`ConversionReport` 结构（direction / total / converted / degraded / preserved / unsupported / issues[{severity, kind, where, message}]），JSON 与 Markdown 两种输出；界面 `DocxReportDialog` 展示，可关闭。
+- **入口**：文件页「打开 Word 文档（.docx）」（`pick_docx_document` + `docx_import`）与「导出 → Word 文档（.docx）」（`docx_export`）；导入/导出后弹报告。
+- **安全**：ZIP 条目数上限 4096、解压总量上限、`enclosed_name()` 拒绝路径穿越、zip 炸弹与损坏文件明确报错。
+- **测试**：6 项 Rust 单测（样例 1/2/3 导入、最小包中文往返、图片 assets 导出、炸弹/穿越/损坏拒绝）+ verify-core §35 + verify-dom 361 项。
+- **未实现（留后续增强，tech-debt #55/#56）**：批注/修订跟踪映射、页眉页脚与分节导出、样式 `basedOn` 继承链与主题字体（`theme1.xml`）、尾注、域代码/宏、SmartArt/图表、文本框（VML/DrawingML 形状）、EMF/WMF 转码、公式 OMML（现为占位降级）。原 §3.1 的 `importReport` 写入 `state.json` 尚未做（报告通过对话框展示与返回值传递）。
 
 ## 1. 现状可复用的基础
 

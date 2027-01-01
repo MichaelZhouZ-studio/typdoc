@@ -2,6 +2,33 @@
 
 TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复轮可在同版本内追加条目并注明。
 
+## 0.1.11 (2027-01-01)
+
+用户真机反馈修复（阶段 A，P0）+ W4 `.docx` 互操作最小闭环（阶段 B，P1）+ 文档台账（阶段 C）。基线 `v0.1.10`（`7e95f61`）。未改动任何字体链路代码，未触碰「文件 → 选项」结构，W3-2 表设计层未被提前实现（待 2 张截图），W3-3 未插队，更新器既有逻辑未改。
+
+### Fixed（阶段 A，单独 commit `f6c8630`）
+
+- **插入 → 表格下拉被裁剪（P0-1）**：根因是 `.w-ribbon`（`word-ui.css`）的 `overflow-x:auto; overflow-y:hidden` 裁剪了绝对定位下拉；改为 `createPortal` 挂到 `document.body`（`TableMenuPortal` / `.w-portal-menu` `z-index:60`、fixed 定位、视口边界收敛、窗口 resize 自动关闭）。菜单项不变（8×10 网格选择器 + 「插入表格(I)…」+ 4 项禁用）。
+- **表布局上下文选项卡按 Word 分组重排（P0-2）**：从平铺单行改为分组堆叠（**表 / 绘图 / 行和列 / 合并 / 单元格大小 / 对齐方式 / 数据**），组内 `w-ribbon-row w-tl` 22px 双/三行；按钮集合与 v0.1.9 等价，新增「绘制表格 / 橡皮擦」禁用占位。
+
+### Added（阶段 B，commit `849eb27`）
+
+- **W4 `.docx` 导入（P1-1，全 Rust 自研 OOXML 子集，零新依赖）**：`src-tauri/src/commands/docx.rs` 解析 `word/document.xml`、`word/styles.xml`、`word/numbering.xml`、`word/_rels/document.xml.rels`、`word/footnotes.xml`、`word/media/*` → TipTap 文档模型（标题按 `outlineLvl`/Heading、段落与对齐、粗/斜/下划/删除/颜色/字号/高亮、有序/无序/嵌套列表、引用、代码块、表格含 `gridSpan`/`vMerge` → colspan/rowspan 与表头行、图片写入 `assets/media/` 并生成 `image` 块 + 题注、分页符、行内/块级公式降级、脚注、超链接）；导入模型直接进入既有 `serializeModelToTypst`/`parseTypstToModel` 幂等链。
+- **模型 → 最小 OOXML 包导出（P1-2）**：`docx_export` 生成 `[Content_Types].xml`、`_rels/.rels`、`word/document.xml`、`word/styles.xml`、`word/numbering.xml`、`word/_rels/document.xml.rels`、`word/media/*`；中文 UTF-8 往返、标题/粗斜下划删除、列表、表格（表头/合并格）、图片与题注、脚注、分页符。
+- **转换报告（P1-3）**：`ConversionReport`（direction `docx->model` / `model->docx`，按类别统计 converted / degraded / preserved / unsupported，逐项 issues 含位置与说明，JSON + Markdown 输出）；前端 `DocxReportDialog` 展示；不支持项降级为占位文本并进报告，不静默丢。
+- **入口与生命周期（P1-4）**：命令 `pick_docx_document` / `docx_import` / `docx_export` 与 bridge 方法；文件页「打开 Word 文档（.docx）」→ 导入进编辑页弹报告；「导出 → Word 文档（.docx）」→ 导出弹报告；编辑器快捷事件 `typdoc-quick-exportdocx`。
+- **安全**：ZIP 条目数上限 4096、解压总量上限、`enclosed_name()` 拒绝路径穿越、zip 炸弹与损坏文件明确报错。
+- **测试（P1-5）**：cargo 新增 6 项 docx 单测（样例 1/2/3 导入、最小包中文往返、带 assets 图片导出、炸弹/穿越/损坏拒绝）；verify-core §35（35/35）；verify-dom 361 项。
+
+### Docs
+
+- README（当前版本/§1/§8/§9 F1–F9 待补验）、本 CHANGELOG、NOTICE（v0.1.11 新增登记：无新依赖、自研 OOXML）、`docs/roadmap.md`、`docs/tech-debt.md`（#54 同类下拉隐患、#55 docx 子集边界）、`docs/word-reference.md`（文档互操作域）、`docs/docx-interop-assessment.md`（实现状态回填）、`docs/verify-guide.md`、`docs/word-feature-coverage.md`。
+
+### Tests
+
+- `npm run verify:all` 5 阶段全绿：verify-core 35/35、verify-dom 361 项、cargo test 27/27。
+- 发布：NSIS + MSI + 两个 `.sig` + `updates/latest.json`（v0.1.11，URL 分支 `main`）随 Release 上传。
+
 ## 0.1.10 (2026-12-31)
 
 外围波次：应用内更新 + 国内镜像回退。基线 `v0.1.9`（`723b142`）。本轮未改动任何字体链路代码，未触碰「文件 → 选项」结构，W3-2 表设计层未被提前实现（待 2 张截图）。

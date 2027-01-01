@@ -3,7 +3,7 @@
 **作者：Zhou Michael**
 
 面向 Windows 办公用户的 Typst 图形化文字处理器：目标形态类似 Word，底层使用 Typst，
-界面不向普通用户暴露源码。**当前版本：v0.1.10（外围波次：应用内更新 + 国内镜像回退）**。
+界面不向普通用户暴露源码。**当前版本：v0.1.11（人工验收修复 + `.docx` 互操作最小闭环）**。
 
 > **License: Source Available, not OSI Open Source.** 源码采用 `LICENSE` 所载
 > Business Source License 1.1 + 保留署名条款（占位文本，正式发布前需填写参数并复核）。
@@ -11,7 +11,23 @@
 
 ---
 
-## 1. v0.1.10 范围（当前 · 应用内更新）
+## 1. v0.1.11 范围（当前 · 验收修复 + `.docx` 互操作最小闭环）
+
+由用户真机反馈驱动的修复（阶段 A）与 W4 `.docx` 互操作最小闭环（阶段 B）。基线 `v0.1.10`（`7e95f61`）。本轮未改动任何字体链路代码，未触碰「文件 → 选项」结构，W3-2 表设计层未被提前实现（待 2 张截图），W3-3 未插队。
+
+- **P0-1 插入 → 表格下拉被裁剪（阶段 A）**：根因是 `.w-ribbon` 的 `overflow-x:auto; overflow-y:hidden` 裁剪了绝对定位下拉；改用 `createPortal` 挂到 `document.body`（`TableMenuPortal`，`.w-portal-menu` `z-index:60`、fixed 定位、视口边界收敛、窗口 resize 自动关闭）。菜单内容（8×10 网格选择器 + 「插入表格(I)…」+ 4 项禁用）不变。
+- **P0-2 表布局上下文选项卡按 Word 分组重排（阶段 A）**：原先平铺长条改为 Word 式分组（**表 / 绘图 / 行和列 / 合并 / 单元格大小 / 对齐方式 / 数据**），组内 22px 双/三行堆叠（`.w-ribbon-row.w-tl`）；按钮集合与 v0.1.9 一致（新增「绘制表格 / 橡皮擦」仅禁用占位）。
+- **P1 W4 `.docx` 互操作（阶段 B，全 Rust、零新第三方依赖）**：
+  - 导入：`docx_import` 解析 OOXML 子集（`word/document.xml`、`styles.xml`、`numbering.xml`、`rels`、`footnotes`、`media`）→ TipTap 文档模型（标题按 `outlineLvl`/Heading、段落、粗/斜/下划/删除/颜色/字号/高亮、有序/无序及嵌套列表、引用、代码块、表格（含 `gridSpan`/`vMerge` → colspan/rowspan、表头行）、图片（媒体写入 `assets/media/` 并生成 `image` 块 + 题注）、分页符、行内/块级公式降级、脚注、超链接）；导入结果直接进入既有 `serializeModelToTypst`/`parseTypstToModel` 幂等链，可继续编辑与保存 `.typz`。
+  - 导出：`docx_export` 从模型生成最小 OOXML 包（`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`、`word/styles.xml`、`word/numbering.xml`、`word/_rels/document.xml.rels`、`word/media/*`），支持中文 UTF-8 往返、标题/粗斜下划删除、列表、表格（表头/合并格）、图片与题注、脚注、分页符。
+  - 转换报告：`ConversionReport`（direction `docx->model` / `model->docx`；按类别统计 converted / degraded / preserved / unsupported，逐项 issues 含位置与说明）；界面用 `DocxReportDialog` 展示，不静默丢内容（嵌入对象/不支持项降级为占位文本并进报告）。
+  - 安全：ZIP 条目数上限 4096、解压总量上限、`enclosed_name()` 路径穿越拒绝、zip 炸弹/损坏文件明确报错；不依赖外部程序。
+  - 入口与生命周期：文件页「打开 Word 文档（.docx）」→ 选文件 → 导入 → 进编辑页并弹出转换报告；「导出 → Word 文档（.docx）」→ 保存对话框 → 导出 → 报告对话框；`Ctrl+Shift+E` 等既有快捷键与撤销/保存/另存行为不变。
+- **测试**：verify-core **35/35**（§35 docx 断言：导入模型过幂等链、Rust 安全限制、命令注册、6 项单测存在、降级纪律）、verify-dom **361 项**（表格 portal/分组/报告对话框 + 更新 + docx）、cargo test **27/27**（docx 新增 6 项：样例 1/2/3 导入、导出最小包中文往返、带 assets 图片导出、zip 炸弹/路径穿越/损坏文件拒绝）。
+- **文档**：`docs/tech-debt.md`（#54 同类下拉隐患、#55 docx 子集边界）、`docs/roadmap.md`（W4 最小闭环 ✅、W3-2 仍待 2 截图）、`docs/word-reference.md`（文档互操作能力域转正）、`docs/docx-interop-assessment.md`（实现状态回填）、`docs/verify-guide.md`（v0.1.11 基线）、`CHANGELOG.md`、`NOTICE.md`。
+- **发布纪律**：`updates/latest.json` 已同步指向 v0.1.11（URL 分支 `main`），随 Release 上传 NSIS + MSI + 两个 `.sig` + 清单；端点直连 raw/main 与 ghproxy.net 实测可达。
+
+## 1.0 v0.1.10 范围（外围波次：应用内更新 + 国内镜像回退）
 
 不依赖 GUI 截图的外围波次：打通应用内检查更新、多源自动回退下载、更新弹窗与自动重启安装。基线 `v0.1.9`（`723b142`）。本轮未改动任何字体链路代码，未触碰「文件 → 选项」结构，W3-2 表设计层未被提前实现（待 2 张截图）。
 
@@ -292,15 +308,15 @@ C:\typdoc\
 ├── src/
 │   ├── App.tsx / main.tsx
 │   ├── pages/                      # StartPage / BackstagePage / SettingsPage / EditorPage
-│   ├── components/                 # WordTitleBar / WordStartNav / RecentFilesList / FluentIcons / Dialogs / Ribbon / EditorSidePanels
-│   ├── editor/                     # EditorKernel / extensions / typstModel / sidecarMarks / selection
+│   ├── components/                 # WordTitleBar / WordStartNav / RecentFilesList / FluentIcons / Dialogs / Ribbon / EditorSidePanels / TableDialogs / UpdateDialog / DocxReportDialog
+│   ├── editor/                     # EditorKernel / extensions / typstModel / sidecarMarks / selection / tableModel / tableOps / pageGeometry
 │   ├── theme/  i18n/  styles/  services/
 └── src-tauri/
     ├── tauri.conf.json  capabilities/  icons/
     ├── resources/pointless-size/   # vendored 0.1.3（离线编译）
     └── src/
         ├── lib.rs / main.rs / models.rs / state.rs
-        └── commands/               # settings / fonts / files / drafts / snapshots / typst_engine
+        └── commands/               # settings / fonts / files / drafts / snapshots / typst_engine / updater / docx
 ```
 
 ---
@@ -329,6 +345,7 @@ C:\typdoc\
 - v0.1.9 起编辑态按真实 Typst 度量校准行高/段距/标题层级/列表紧排/表格行距（标题/列表最大偏差 6.75px、表格 5.46px，较 v0.1.8 大幅收敛），但跨引擎存在约 3.36px 恒定绝对基线偏移与字体半行距近似残差，不承诺 1px 对齐；精确排版请切到「视图 → 分页预览」，详见 `docs/verify-guide.md` §4.3 与 `docs/tech-debt.md` #41–#45。
 - v0.1.10 起内置应用内更新（`tauri-plugin-updater` + minisign 验签）：更新清单为静态 JSON 入库（`updates/latest.json`），每次发版需在构建后取 `.sig` 回填清单再发布——漏更新会导致旧版检查不到新版（流程依赖，记 tech-debt #50）；镜像 `ghfast.top`/`ghproxy.net` 为第三方公共服务，可用性不受本项目控制（失败自动回退直连，记 #51）；更新签名私钥存发布者本机仓库外位置（#52）。
 - 更新源锁定保存在弹窗会话内（不持久化到选项页）；启动静默检查失败静默忽略，手动「检查更新」失败才展示逐源错误。
+- v0.1.11 起提供 `.docx` 互操作最小闭环（导入 OOXML 子集 → 模型、模型 → 最小 OOXML 包、转换报告），**不承诺 100% 保真**：批注/修订/域/宏/SmartArt/图表/文本框/EMF·WMF 等不支持或降级为占位文本并在报告中逐项列出；不引入 pandoc 等外部程序；导出不写页眉页脚/分节（后续增强，记 tech-debt #55）。
 
 ---
 
@@ -341,6 +358,18 @@ C:\typdoc\
 ---
 
 ## 9. 人工验收步骤（建议顺序）
+
+### v0.1.11 人工验收（验收修复 + `.docx` 互操作，按 F1–F9 顺序；**全部待用户补验**，本轮仅自动化验证）
+
+F1. `npm run verify:all` 一条命令全绿；用例数：verify-core 35/35、verify-dom 361 项、cargo test 27/27。
+F2. 新建文档 → 插入 → 表格下拉：网格选择器完整显示（不被 Ribbon 截断）、悬停高亮、点击插入；「插入表格(I)…」打开对话框并生效；按 Esc 或点击外部关闭；调小/调大窗口时菜单自动收起且不残留。
+F3. 光标进表格 → 表布局上下文选项卡：按 **表 / 绘图 / 行和列 / 合并 / 单元格大小 / 对齐方式 / 数据** 分组显示，组内为双/三行紧凑堆叠而非一条平铺长条；按钮文案不叠字、不溢出；v0.1.9 全部表格操作（插入行列、删除单元格、合并、拆分、分布、对齐、文字方向、重复标题行、查看网格线、属性）仍可用。
+F4. 用一份含标题、粗/斜体/下划线、有序/无序（含嵌套）列表、表格、合并单元格、图片、脚注的 `.docx`：文件 → 打开 Word 文档（.docx）→ 选文件 → 进入编辑页，正文结构基本还原，弹出转换报告。
+F5. 导入后继续编辑 → 保存 `.typz` → 关闭重开 → 内容不丢；切「视图 → 分页预览」Typst 真实排版编译通过、无 `unclosed delimiter` 类错误。
+F6. 「文件 → 导出 → Word 文档（.docx）」→ 选路径导出 → 用 Word/WPS 打开：中文无乱码，标题层级、粗/斜/下划、列表、表格（含表头/合并格）、图片与题注基本正确。
+F7. 转换报告对话框：逐项列出 converted / degraded / unsupported 与原因（如嵌入对象已降级为占位文本），可关闭；不出现静默丢内容。
+F8. 选一个损坏/非 docx 文件导入 → 明确报错「不是有效的 .docx」且不崩溃、不影响当前文档；超大/异常压缩包被拒绝（zip 炸弹/路径穿越防护）。
+F9. GitHub Release `v0.1.11` 存在且带 NSIS + MSI + 两个安装包 `.sig` + `updates/latest.json`（指向 0.1.11、URL 分支为 `main`）；安装 v0.1.10 后「帮助 → 检查更新」可检测到 0.1.11。
 
 ### v0.1.8 人工验收（地基版，按 B1–B9 顺序）
 

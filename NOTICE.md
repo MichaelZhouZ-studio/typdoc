@@ -72,3 +72,8 @@ Licensor / Additional Use Grant / Change Date / Change License 参数并完成�
 - 新增运行时依赖 `tauri-plugin-updater`（Tauri 官方插件，MIT OR Apache-2.0），仅按官方静态更新清单 + minisign 验签机制使用，未修改插件、未重新发明更新协议。其传递依赖（reqwest/minisign-verify 等）随官方插件引入。
 - 更新源中的 `ghfast.top` 与 `ghproxy.net` 为第三方 GitHub 加速公共服务，仅用于代理 release 资产（安装包）与更新清单 JSON 的下载；本项目与其无任何隶属或担保关系，失败时自动回退 GitHub 直连并保留手动下载入口。
 - 更新签名密钥（minisign）私钥存于发布者本机仓库外位置，未提交进本仓库；`tauri.conf.json` 仅含公钥。
+
+## v0.1.11 新增登记
+
+- **未新增任何第三方运行时依赖**（前端与 Rust 均零新增）；`.docx` 互操作（OOXML 导入/导出）为 TypDoc 自研实现（`src-tauri/src/commands/docx.rs`），仅参照 ISO/IEC 29500 WordprocessingML 公开规范与 python-docx 公开文档的概念/字段命名，未复制任何参考项目代码或资源，未调用 Microsoft Word 组件、未使用其商标或图标。
+- 表格下拉 portal 与表布局分组为纯前端/ CSS 调整，沿用既有 `@fluentui/react-icons`（MIT）图标集，未新增图标或资源。

@@ -114,7 +114,7 @@
 |---|---|
 | 绘图（Ink） | ⏸️ 保留占位标签；不做手写墨迹 |
 | 邮件（邮件合并） | ⏸️ 保留占位标签 |
-| 3D 模型 / SmartArt / 内置模板商店 / 云同步 / 登录 / 协作 / Word 互操作 | ⏸️ 明确不做（本轮及后续版本评估） |
+| 3D 模型 / SmartArt / 内置模板商店 / 云同步 / 登录 / 协作 | ⏸️ 明确不做（本轮及后续版本评估） |
 | OfficePLUS / AxMath / PDF 工具箱等第三方加载项 | 🔌 只留入口（不实现、不弹假提示）；见 Ribbon 占位页签说明 |
 
 ## 9. 本轮点亮清单（v0.1.5）
@@ -138,3 +138,13 @@
 | 引用 → 目录 | 下拉：自动目录1、自动目录2、自定义目录…、删除目录、保存到目录库（禁用） | ✅ 插入/自定义/删除；属性往返 | `#outline()` / `#outline(title: [目录], depth: 3, indent: auto)` / `title: none` |
 | 引用 → 交叉引用 | 对话框：引用类型（标题/图表题注）、引用内容（段落编号；标题文本/页码禁用）、插入为超链接（固定开启说明）、见上方/见下方、编号分隔符、引用哪一个编号项、插入/取消 | ✅ 标题 `@h-N` 与图表 `@fig-N` 引用；见上/下前缀与分隔符随节点保存 | 标题自动 `<h-N>` + `#set heading(numbering: "1.")`；带题注图自动 `<fig-N>`；标题文本/页码输出需后续版本 |
 | 红框/边界 | 3D 模型、SmartArt、OfficePLUS/AxMath/PDF 工具箱 | ⏸ 不做 | 只留禁用入口，无假动作 |
+
+## v0.1.11 覆盖表更新（验收修复 + `.docx` 互操作最小闭环）
+
+| 项 | 入口/实现 | v0.1.11 状态 | 边界 / 说明 |
+|---|---|---|---|
+| 插入 → 表格下拉 | `Ribbon.tsx` `TableMenuPortal`（portal 到 body）+ `.w-portal-menu` | ✅ 不再被 `.w-ribbon` 裁剪；8×10 网格选择器 + 插入表格对话框；4 项禁用 | 同类其他 Ribbon 下拉未逐一 portal 化（tech-debt #54） |
+| 表布局上下文选项卡 | `Ribbon.tsx` table-layout 分支 + `.w-ribbon-row.w-tl` | ✅ 按 Word 分组：表/绘图/行和列/合并/单元格大小/对齐方式/数据 | 表设计仍为占位（W3-2 待截图） |
+| 打开 Word 文档（.docx） | 文件页入口 + `pick_docx_document` / `docx_import` + `DocxReportDialog` | ✅ 导入 OOXML 子集 → TipTap 模型 → 既有序列化/幂等链 | 批注/修订/域/宏/SmartArt/图表/文本框/EMF·WMF 降级并进报告（#55/#56） |
+| 导出 Word 文档（.docx） | 文件页「导出 → Word 文档(.docx)」+ `docx_export` + `DocxReportDialog` | ✅ 最小 OOXML 包（中文/表头/合并格/图片/脚注/分页） | 暂不写页眉页脚/分节/主题样式（#55） |
+| 转换报告 | `ConversionReport`（JSON + Markdown）+ `DocxReportDialog` | ✅ converted/degraded/preserved/unsupported 逐项列出 | 报告不入 `state.json`（后续） |

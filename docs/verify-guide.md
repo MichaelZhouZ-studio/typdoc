@@ -1,4 +1,4 @@
-# TypDoc 验证指南（v0.1.9）
+# TypDoc 验证指南（v0.1.11）
 
 > 本轮起，后续每轮提示词直接引用 `npm run verify:all`，不再重复罗列既有断言。
 > 所有脚本都不依赖本机 GUI 状态（布局校准脚本除外，它只作为离线测量工具，不在一键回归链路中）。
@@ -18,7 +18,7 @@ npm run verify:all
 | 2 verify-core | `node scripts/verify-core.mjs` | 修订差分、序列化/反解析、幂等矩阵与夹具、主题映射、阶段 B 几何、v0.1.6/v0.1.7 全部核心断言、布局度量纯函数与 CSS 变量、静态约束（单层编辑、禁止叠影、禁止新渲染层） |
 | 3 verify-dom | `node scripts/verify-dom.mjs` | `react-dom/server` 真实渲染 Ribbon / 侧栏 / 导航 / 分页预览层 / 对话框 / 空白 EditorPage；键盘可达文案、禁用态、互斥预览、光标页估算、布局变量 SSR 检查 |
 | 4 cargo check | `cargo check` | Rust 命令层类型与依赖完整（不启动 Tauri 窗口） |
-| 5 cargo test | `cargo test --release` | 真实 Typst 编译测试：默认模板、幂等生成源码、页眉页脚/文本框/嵌套列表/硬换行、逐页渲染几何与度量、保存校验与草稿标记 |
+| 5 cargo test | `cargo test --release` | 真实 Typst 编译测试：默认模板、幂等生成源码、页眉页脚/文本框/嵌套列表/硬换行、逐页渲染几何与度量、保存校验与草稿标记；v0.1.11 新增 `.docx` 导入/导出/安全 6 项单测 |
 
 单独运行各项：`node scripts/verify-core.mjs`、`node scripts/verify-dom.mjs`、`cd src-tauri && cargo test --release`。
 
@@ -93,9 +93,20 @@ node scripts/measure-layout.mjs
 3. 与 v0.1.7 截图叠合：除文字行位置与纸张内文字位置外，不应有配色、圆角、阴影、图标、控件尺寸、Ribbon 分组差异。
 4. 故意把正文改成非法 Typst（如行首输入单独 `#` 或删掉某块闭合括号）→ 编辑态继续可写、布局回退旧常量、诊断显示 `✕ 失败` 且保留上次成功预览与页面缩略图。
 
-## 5. 当前基线数字（v0.1.9）
+## 5. 当前基线数字（v0.1.11）
 
-- `verify-core.mjs`：33/33 小节（含 §30 幂等矩阵 17 样本、§31 布局度量、§33 表格进阶纯模型变换与字段往返）
-- `verify-dom.mjs`：310 项断言（含 v0.1.9 表格上下文选项卡/对话框/右键菜单/命令层接线）
-- `cargo test --release`：20/20
+- `verify-core.mjs`：35/35 小节（含 §30 幂等矩阵 17 样本、§31 布局度量、§33 表格进阶、§34 更新编排、§35 docx 互操作）
+- `verify-dom.mjs`：361 项断言（含 v0.1.9 表格上下文选项卡/对话框/右键菜单、v0.1.10 更新弹窗、v0.1.11 表格 portal/分组与 docx 报告对话框）
+- `cargo test --release`：27/27（含 docx 6 项：样例 1/2/3 导入、最小包中文往返、带 assets 图片导出、zip 炸弹/路径穿越/损坏拒绝）
 - `npm run verify:all`：5 阶段全部通过
+
+## 6. `.docx` 互操作测试（v0.1.11）
+
+- Rust 单测位于 `src-tauri/src/commands/docx.rs` `#[cfg(test)]`：用测试内构建的最小 OOXML 包驱动，不依赖本机安装 Word。
+  - `import_sample1_headings_and_marks`、`import_sample2_lists_tables_images`、`import_sample3_degrades_and_footnotes`：三类样例（标题+标记；列表+表格合并+图片；降级项+脚注）导入模型；
+  - `export_minimal_package_and_chinese_roundtrip`：导出最小 OOXML 包 + 中文往返 + 表头/合并格/图片/脚注；
+  - `export_image_with_assets_dir`：带 `assets/` 图片导出；
+  - `import_rejects_bomb_traversal_and_corrupt`：zip 炸弹、路径穿越、损坏文件明确拒绝/报错。
+- `verify-core` §35：导入模型形态经 `serializeModelToTypst`/`parseTypstToModel` 幂等链（35.1）；Rust 侧安全限制与命令注册（35.2）；6 项测试存在（35.3）；降级纪律不静默丢（35.4）。
+- `verify-dom`：`DocxReportDialog` SSR 渲染、文件页入口、bridge 方法、快捷键事件接线。
+- 真实 Word 文档验收归入 README §9 F4–F8（人工，待补验）。
