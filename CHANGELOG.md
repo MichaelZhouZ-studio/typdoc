@@ -20,6 +20,8 @@ TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复�
 ### Tests
 
 - `npm run verify:all` 5 阶段全绿：verify-core 35/35、verify-dom **395 项**（v0.1.12 新增 34 项：更新入口应用级、选项更新分类、docx filter/路由/报告上提、表布局折叠与断点）、cargo test 27/27（docx 6 项单测全保留）。
+- 发布：NSIS（14.89 MiB）+ MSI（21.50 MiB）+ 两个 `.sig` + `updates/latest.json`（v0.1.12，URL 分支 `main`）随 Release 上传。冒烟：冷启/带文件冷启/二次启动单实例转发均通过。
+- **端点复测（#57）**：raw 直连已恢复可达，`refs/heads/main` 路径返回 0.1.12 且签名一致；`/main/` 短路径暂为 CDN 边缘缓存滞后（仍 0.1.11）；ghproxy.net/ghfast.top 本机仍不可达（DNS 失败 + 代理 502）。GitHub API 核对 main 分支清单为 0.1.12 且签名一致。
 
 ## 0.1.11 (2027-01-01)
 

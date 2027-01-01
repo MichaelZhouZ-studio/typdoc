@@ -276,21 +276,21 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.11）
+## 6. 构建与验收命令结果（v0.1.12）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run verify:all` | **PASS，5 阶段**（build → verify-core → verify-dom → cargo check → cargo test --release，约 45s） |
+| `npm run verify:all` | **PASS，5 阶段**（build → verify-core → verify-dom → cargo check → cargo test --release，约 38–48s） |
 | `npm run build` | PASS（prebuild 磁盘守卫 + tsc --noEmit + vite build） |
 | `node scripts/verify-core.mjs` | PASS，**35/35 小节**（v0.1.9 §33 表格、v0.1.10 §34 更新编排、v0.1.11 §35 docx 互操作；保留 §30 幂等矩阵 17 样本、§31 布局度量、§32 文档台账等全部既有断言） |
-| `node scripts/verify-dom.mjs` | PASS，**361 项断言**（含 v0.1.11 表格 portal 与表布局分组、docx 报告对话框） |
+| `node scripts/verify-dom.mjs` | PASS，**395 项断言**（v0.1.12 新增 34 项：更新入口应用级、选项更新分类、docx filter 与扩展名路由、转换报告上提、表布局折叠与 1366/1280/1024 断点） |
 | `cd src-tauri && cargo check` | PASS |
 | `cd src-tauri && cargo test --release` | PASS，**27/27**（docx 新增 6 项：样例 1/2/3 导入、最小包中文往返、带 assets 图片导出、zip 炸弹/路径穿越/损坏拒绝） |
 | `node scripts/measure-layout.mjs` | 校准实测：纯文本行距 14.05pt(=18.73px)/段后 5.77pt 精确对齐，绝对基线偏移 3.36px；标题/列表 6.75px、表格 5.46px（如实记录 tech-debt #41–#45） |
 | `npm run fixtures:gen` | 生成 17 组 `tests/fixtures/<name>.typ` + `.expected.typ` |
 | `npm run tauri build` | PASS，NSIS + MSI 双包 + 两个 `.sig`（release 编译 23.38s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.11"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.12"`、
 `decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`、
 `bundle.fileAssociations` 注册 `.typz`/`.typ`；`plugins.updater.endpoints` 使用 `main` 分支的 `updates/latest.json`。
 输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
@@ -298,18 +298,19 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 | 产物 | 路径 | 大小 |
 |---|---|---|
 | 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` | — |
-| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.11_x64-setup.exe` | 14.88 MiB（15,606,144 B） |
-| **NSIS 更新签名** | 同目录 `TypDoc_0.1.11_x64-setup.exe.sig` | 436 B |
-| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.11_x64_en-US.msi` | 21.49 MiB（22,536,192 B） |
-| **MSI 更新签名** | 同目录 `TypDoc_0.1.11_x64_en-US.msi.sig` | 436 B |
+| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.12_x64-setup.exe` | 14.89 MiB（15,608,603 B） |
+| **NSIS 更新签名** | 同目录 `TypDoc_0.1.12_x64-setup.exe.sig` | 436 B |
+| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.12_x64_en-US.msi` | 21.50 MiB（22,540,288 B） |
+| **MSI 更新签名** | 同目录 `TypDoc_0.1.12_x64_en-US.msi.sig` | 436 B |
 
 > 正式版冒烟：冷启动 1 进程、`Responding=True`、标题 `TypDoc`（8s 内窗口就绪，启动 3s 后静默更新检查不阻塞）；
-> 带 `typdoc_smoke_111.typ` 参数冷启动标题 `typdoc_smoke_111.typ - TypDoc`；
-> 已运行时二次启动 `typdoc_smoke_111b.typ` → 仍只有 1 个进程（PID 不变），已有窗口切换到新文件标题（单实例转发生效）。
-> GitHub Release：`v0.1.11` 新 tag 上传 NSIS + MSI + 两个 `.sig` + `updates/latest.json`（5 个资产，不覆盖旧 tag/release）；
+> 带 `typdoc_smoke_112.typ` 参数冷启动标题 `typdoc_smoke_112.typ - TypDoc`；
+> 已运行时二次启动 `typdoc_smoke_112b.typ` → 仍只有 1 个进程（PID 不变），已有窗口切换到新文件标题（单实例转发生效）。
+> GitHub Release：`v0.1.12` 新 tag 上传 NSIS + MSI + 两个 `.sig` + `updates/latest.json`（5 个资产，不覆盖旧 tag/release）；
 > 下载页：<https://github.com/MichaelZhouZ-studio/typdoc/releases>。
-> 端点实测：发布机网络对 `raw.githubusercontent.com` 连接重置、`ghproxy.net`/`ghfast.top` 解析失败，未能直连实测（如实记 tech-debt #57）；
-> 已用 GitHub API 核对 `main` 分支 `updates/latest.json` 为 0.1.11 且签名一致，`gh release download` 核对 Release 附件可下载且内容一致。
+> 端点实测（v0.1.12 复测，tech-debt #57 结论）：**raw 直连已恢复可达**（HTTP 200；本机 curl/schannel 需 `--ssl-no-revoke`，PowerShell 系统栈直通）；
+> `refs/heads/main` 路径已返回 **0.1.12** 且签名与本地一致；`/main/` 短路径暂为 CDN 边缘缓存滞后（仍返回 0.1.11，查询参数无法绕过该边缘节点缓存，等待过期即可）；
+> `ghproxy.net`/`ghfast.top` 本机 DNS 解析失败 + 代理 CONNECT 502，两个镜像仍不可达（与 #51 一致）。另有 GitHub API 核对 main 分支清单为 0.1.12 且签名一致。
 > 构建后磁盘：C 盘约 31GB 可用、D 盘约 3.8GB 可用；`prebuild` 磁盘守卫生效。
 
 ---
