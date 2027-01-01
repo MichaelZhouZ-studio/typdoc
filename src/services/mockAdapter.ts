@@ -311,7 +311,7 @@ export function createMockAdapter(): TypDocBridge {
 
     async updaterCheckSource(): Promise<UpdaterCheckResult> {
       // 浏览器离线调试：无更新可用
-      return { updateAvailable: false, currentVersion: '0.1.11', version: null, notes: null, sourceUsed: 'mock', error: null };
+      return { updateAvailable: false, currentVersion: '0.1.12', version: null, notes: null, sourceUsed: 'mock', error: null };
     },
 
     async updaterInstall(): Promise<void> {
