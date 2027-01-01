@@ -12,6 +12,7 @@
 | 验收修复 · 表布局上下文选项卡 Word 分组（v0.1.11 阶段 A，P0-2） | ✅ 完成 | 表/绘图/行和列/合并/单元格大小/对齐方式/数据 七组，组内 22px 堆叠；按钮集合与 v0.1.9 等价（commit `f6c8630`） |
 | W4 `.docx` 互操作最小闭环（v0.1.11 阶段 B，P1） | ✅ 完成本轮范围 | 全 Rust 自研 OOXML：导入（标题/段落/标记/列表/表格合并/图片/脚注/分页）→ 模型 → 既有幂等链；导出最小 OOXML 包；转换报告 JSON+MD；zip 安全；6 项 Rust 单测 + verify-core §35（35/35）+ verify-dom 361 项（commit `849eb27`） |
 | W4 仍欠（后续增强） | 🟡 | 批注/修订映射、页眉页脚/分节的导出、样式继承链、尾注/域/宏、公式 OMML（现降级）、EMF/WMF 转码；见 §3 与 tech-debt #55 |
+| v0.1.11 发布验证 | 🟡 部分 | Release 资产与 main 清单经 GitHub API / `gh release download` 核对一致；但发布机网络对 raw 连接重置、镜像域名解析失败，端点直连实测未完成（tech-debt #57），应用内更新实测待用户 F9 |
 | W1 止血（v0.1.7） | ✅ 完成 | 架构性删除底图叠影（编辑态永远单层 HTML）；重复标题定位为 underlay 所致并加单一真源断言；测试残留清理 + 默认模板/草稿/产物无残留断言 |
 | W2 地基（v0.1.8） | ✅ 完成本轮范围 | 幂等矩阵 13 类样本 + 夹具；`npm run verify:all` 一键 5 阶段；测量驱动布局（11 个 CSS 变量 + 回退） |
 | W2 仍欠 | 🟡 | 绝对基线恒定偏移 3.36px（#41）；#42/#43 已大幅收敛（标题/列表 100.10px→6.75px、表格 59.32px→5.46px）；span ↔ 节点映射、分页线占位留待后续 |
@@ -94,4 +95,4 @@
 
 ## 12. 技术债与已知限制
 
-见 `docs/tech-debt.md`（v0.1.11 更新至 #56）；验证方法见 `docs/verify-guide.md`；Word 对照见 `docs/word-reference.md`。
+见 `docs/tech-debt.md`（v0.1.11 更新至 #57）；验证方法见 `docs/verify-guide.md`；Word 对照见 `docs/word-reference.md`。

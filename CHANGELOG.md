@@ -27,7 +27,7 @@ TypDoc 的变更记录。版本号遵循主版本.次版本.修订号；修复�
 ### Tests
 
 - `npm run verify:all` 5 阶段全绿：verify-core 35/35、verify-dom 361 项、cargo test 27/27。
-- 发布：NSIS + MSI + 两个 `.sig` + `updates/latest.json`（v0.1.11，URL 分支 `main`）随 Release 上传。
+- 发布：NSIS + MSI + 两个 `.sig` + `updates/latest.json`（v0.1.11，URL 分支 `main`）随 Release 上传。发布机网络对 `raw.githubusercontent.com` 连接重置、`ghproxy.net`/`ghfast.top` 解析失败，端点直连实测未能完成（如实记 tech-debt #57）；改用 GitHub API 验证 main 分支清单为 0.1.11 且签名一致、Release 附件可下载且内容一致。
 
 ## 0.1.10 (2026-12-31)
 

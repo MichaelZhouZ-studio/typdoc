@@ -25,7 +25,7 @@
   - 入口与生命周期：文件页「打开 Word 文档（.docx）」→ 选文件 → 导入 → 进编辑页并弹出转换报告；「导出 → Word 文档（.docx）」→ 保存对话框 → 导出 → 报告对话框；`Ctrl+Shift+E` 等既有快捷键与撤销/保存/另存行为不变。
 - **测试**：verify-core **35/35**（§35 docx 断言：导入模型过幂等链、Rust 安全限制、命令注册、6 项单测存在、降级纪律）、verify-dom **361 项**（表格 portal/分组/报告对话框 + 更新 + docx）、cargo test **27/27**（docx 新增 6 项：样例 1/2/3 导入、导出最小包中文往返、带 assets 图片导出、zip 炸弹/路径穿越/损坏文件拒绝）。
 - **文档**：`docs/tech-debt.md`（#54 同类下拉隐患、#55 docx 子集边界）、`docs/roadmap.md`（W4 最小闭环 ✅、W3-2 仍待 2 截图）、`docs/word-reference.md`（文档互操作能力域转正）、`docs/docx-interop-assessment.md`（实现状态回填）、`docs/verify-guide.md`（v0.1.11 基线）、`CHANGELOG.md`、`NOTICE.md`。
-- **发布纪律**：`updates/latest.json` 已同步指向 v0.1.11（URL 分支 `main`），随 Release 上传 NSIS + MSI + 两个 `.sig` + 清单；端点直连 raw/main 与 ghproxy.net 实测可达。
+- **发布纪律**：`updates/latest.json` 已同步指向 v0.1.11（URL 分支 `main`），随 Release 上传 NSIS + MSI + 两个 `.sig` + 清单。**端点实测（如实记录）**：发布机当前网络出口对 `raw.githubusercontent.com` 连接被重置（ECONNRESET / SSL handshake 失败），`ghproxy.net`/`ghfast.top` 域名解析失败（EAI_AGAIN/ENOTFOUND），两个端点**未能直连实测**，已记 `docs/tech-debt.md` #57；替代验证：经 GitHub API 确认 `main` 分支 `updates/latest.json` 为 0.1.11 且签名一致，经 `gh release download` 确认 Release 附件可下载且内容一致。
 
 ## 1.0 v0.1.10 范围（外围波次：应用内更新 + 国内镜像回退）
 
@@ -266,36 +266,41 @@ Remove-Item "$env:USERPROFILE\.cargo\registry\cache" -Recurse -Force -ErrorActio
 
 ---
 
-## 6. 构建与验收命令结果（v0.1.8）
+## 6. 构建与验收命令结果（v0.1.11）
 
 | 命令 | 结果 |
 |---|---|
-| `npm run verify:all` | **PASS，5 阶段**（build → verify-core → verify-dom → cargo check → cargo test --release，约 39s） |
+| `npm run verify:all` | **PASS，5 阶段**（build → verify-core → verify-dom → cargo check → cargo test --release，约 45s） |
 | `npm run build` | PASS（prebuild 磁盘守卫 + tsc --noEmit + vite build） |
-| `node scripts/verify-core.mjs` | PASS，**32/32 小节**（v0.1.8 新增 §30 幂等矩阵 13 样本与夹具、§31 布局度量纯函数/CSS 变量/回退/无渲染层、§32 文档台账与 `.typstyle` 命名；保留 v0.1.5–v0.1.7 全部断言） |
-| `node scripts/verify-dom.mjs` | PASS，**228 项断言**（新增互斥预览/光标页/失败保留/布局度量与 11 个 CSS 变量 SSR 检查） |
+| `node scripts/verify-core.mjs` | PASS，**35/35 小节**（v0.1.9 §33 表格、v0.1.10 §34 更新编排、v0.1.11 §35 docx 互操作；保留 §30 幂等矩阵 17 样本、§31 布局度量、§32 文档台账等全部既有断言） |
+| `node scripts/verify-dom.mjs` | PASS，**361 项断言**（含 v0.1.11 表格 portal 与表布局分组、docx 报告对话框） |
 | `cd src-tauri && cargo check` | PASS |
-| `cd src-tauri && cargo test --release` | PASS，**20/20**（新增 `v018_metrics_and_nested_list_hard_break_compile`：真实 Typst 编译嵌套列表+硬换行并提取第 1 页基线/字号度量） |
-| `node scripts/measure-layout.mjs` | 校准实测：纯文本行距 14.05pt(=18.73px)/段后 5.77pt 精确对齐，绝对基线偏移 3.36px；标题/列表/表格未达 1px（如实记录 tech-debt #41–#45） |
-| `npm run fixtures:gen` | 生成 13 组 `tests/fixtures/<name>.typ` + `.expected.typ` |
-| `npm run tauri build` | PASS，NSIS + MSI 双包（release 编译 24.50s） |
+| `cd src-tauri && cargo test --release` | PASS，**27/27**（docx 新增 6 项：样例 1/2/3 导入、最小包中文往返、带 assets 图片导出、zip 炸弹/路径穿越/损坏拒绝） |
+| `node scripts/measure-layout.mjs` | 校准实测：纯文本行距 14.05pt(=18.73px)/段后 5.77pt 精确对齐，绝对基线偏移 3.36px；标题/列表 6.75px、表格 5.46px（如实记录 tech-debt #41–#45） |
+| `npm run fixtures:gen` | 生成 17 组 `tests/fixtures/<name>.typ` + `.expected.typ` |
+| `npm run tauri build` | PASS，NSIS + MSI 双包 + 两个 `.sig`（release 编译 23.38s） |
 
-`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.8"`、
+`tauri.conf.json`：`productName = "TypDoc"`、窗口标题 `TypDoc`、`version = "0.1.11"`、
 `decorations = true`（原生标题栏）、`bundle.targets = ["nsis", "msi"]`、
-`bundle.fileAssociations` 注册 `.typz`/`.typ`。
-输出路径由 `CARGO_TARGET_DIR=C:////typdoc-target` 决定：
+`bundle.fileAssociations` 注册 `.typz`/`.typ`；`plugins.updater.endpoints` 使用 `main` 分支的 `updates/latest.json`。
+输出路径由 `CARGO_TARGET_DIR=C:\typdoc-target` 决定：
 
 | 产物 | 路径 | 大小 |
 |---|---|---|
-| 免安装正式版 | `C:////typdoc-target////release////typdoc.exe` | — |
-| **NSIS 安装包** | `C:////typdoc-target////release////bundle////nsis////TypDoc_0.1.8_x64-setup.exe` | 13.72 MiB |
-| **MSI 安装包** | `C:////typdoc-target////release////bundle////msi////TypDoc_0.1.8_x64_en-US.msi` | 19.91 MiB |
+| 免安装正式版 | `C:\typdoc-target\release\typdoc.exe` | — |
+| **NSIS 安装包** | `C:\typdoc-target\release\bundle\nsis\TypDoc_0.1.11_x64-setup.exe` | 14.88 MiB（15,606,144 B） |
+| **NSIS 更新签名** | 同目录 `TypDoc_0.1.11_x64-setup.exe.sig` | 436 B |
+| **MSI 安装包** | `C:\typdoc-target\release\bundle\msi\TypDoc_0.1.11_x64_en-US.msi` | 21.49 MiB（22,536,192 B） |
+| **MSI 更新签名** | 同目录 `TypDoc_0.1.11_x64_en-US.msi.sig` | 436 B |
 
-> 正式版冒烟：冷启动 1 进程、`Responding=True`、标题 `TypDoc`；带 `_smoke.typ` 参数冷启动标题 `_smoke.typ - TypDoc`；
-> 已运行时二次启动 `.typ` → 仍只有 1 个进程，已有窗口复用（单实例转发生效）。
-> GitHub Release：`v0.1.8` 打新 tag 并上传 NSIS + MSI 两个安装包，不覆盖旧 tag/release；
+> 正式版冒烟：冷启动 1 进程、`Responding=True`、标题 `TypDoc`（8s 内窗口就绪，启动 3s 后静默更新检查不阻塞）；
+> 带 `typdoc_smoke_111.typ` 参数冷启动标题 `typdoc_smoke_111.typ - TypDoc`；
+> 已运行时二次启动 `typdoc_smoke_111b.typ` → 仍只有 1 个进程（PID 不变），已有窗口切换到新文件标题（单实例转发生效）。
+> GitHub Release：`v0.1.11` 新 tag 上传 NSIS + MSI + 两个 `.sig` + `updates/latest.json`（5 个资产，不覆盖旧 tag/release）；
 > 下载页：<https://github.com/MichaelZhouZ-studio/typdoc/releases>。
-> 构建后磁盘：C 盘约 45GB 可用、D 盘约 4.5GB 可用；`prebuild` 磁盘守卫生效。
+> 端点实测：发布机网络对 `raw.githubusercontent.com` 连接重置、`ghproxy.net`/`ghfast.top` 解析失败，未能直连实测（如实记 tech-debt #57）；
+> 已用 GitHub API 核对 `main` 分支 `updates/latest.json` 为 0.1.11 且签名一致，`gh release download` 核对 Release 附件可下载且内容一致。
+> 构建后磁盘：C 盘约 31GB 可用、D 盘约 3.8GB 可用；`prebuild` 磁盘守卫生效。
 
 ---
 
