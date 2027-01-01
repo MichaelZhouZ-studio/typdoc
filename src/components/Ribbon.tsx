@@ -221,6 +221,44 @@ function WGroup({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
+/** v0.1.12 P0-2：表布局按钮定义（数据驱动——内联分组与溢出菜单共用同一集合）。 */
+interface TlBtn {
+  icon: WordIconName;
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  active?: boolean;
+  onClick: () => void;
+}
+interface TlGroup {
+  name: string;
+  rows: TlBtn[][];
+}
+
+/** 表布局单组渲染（Word 式：组名标签 + 组内 22px 行堆叠的按钮容器）。 */
+function TlGroupView({ group }: { group: TlGroup }) {
+  return (
+    <WGroup name={group.name}>
+      {group.rows.map((row, i) => (
+        <div className="w-ribbon-row w-tl" key={i}>
+          {row.map((b) => (
+            <WIconButton
+              key={b.label}
+              icon={b.icon}
+              label={b.label}
+              title={b.title}
+              disabled={b.disabled}
+              active={b.active}
+              onClick={b.onClick}
+              small
+            />
+          ))}
+        </div>
+      ))}
+    </WGroup>
+  );
+}
+
 /** 按 Word 截图复刻的「开始」选项卡：标签行 + 剪贴板/字体/段落/样式/编辑分组。 */
 
 /**
@@ -235,17 +273,22 @@ function TableMenuPortal({
   anchorRef,
   onClose,
   children,
+  menuLabel = '表格插入菜单',
+  minWidth,
 }: {
-  anchorRef: React.RefObject<HTMLDivElement | null>;
+  anchorRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   children: ReactNode;
+  /** v0.1.12 P0-2：溢出菜单复用同一 portal（改 aria 标签与最小宽度）。 */
+  menuLabel?: string;
+  minWidth?: number;
 }) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   useEffect(() => {
     const el = anchorRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const width = 240; // .w-table-menu 宽度
+    const width = minWidth ?? 240; // .w-table-menu 宽度
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
     setPos({ top: rect.bottom + 4, left });
     const onResize = () => onClose();
@@ -258,8 +301,8 @@ function TableMenuPortal({
     <div
       className="w-ribbon-menu w-table-menu w-portal-menu"
       role="menu"
-      aria-label="表格插入菜单"
-      style={{ position: 'fixed', top: pos.top, left: pos.left }}
+      aria-label={menuLabel}
+      style={{ position: 'fixed', top: pos.top, left: pos.left, ...(minWidth ? { minWidth, width: 'auto' } : null) }}
       onClick={(e) => e.stopPropagation()}
     >
       {children}
@@ -290,6 +333,169 @@ export function Ribbon(props: RibbonProps) {
 
   // 字体下拉只列真实安装字体 + 当前值；不再硬编码本机可能不存在的 Noto Serif CJK SC。
   const fontChoices = buildFontChoices(selection.font, props.fonts);
+
+  // ---------------- v0.1.12 P0-2：表布局数据驱动分组 + 窄窗口溢出折叠 ----------------
+  // 按钮集合与行为与 v0.1.9 完全一致（一项不删不增）；仅呈现态与收纳方式改变。
+  const tableApi = props.tableApi;
+  const tlGroups: TlGroup[] = [
+    {
+      name: '表',
+      rows: [
+        [
+          { icon: 'select', label: '选择单元格', disabled: readonly, onClick: () => tableApi.select('cell') },
+          { icon: 'select', label: '选择行', disabled: readonly, onClick: () => tableApi.select('row') },
+          { icon: 'select', label: '选择列', disabled: readonly, onClick: () => tableApi.select('column') },
+          { icon: 'select', label: '选择表格', disabled: readonly, onClick: () => tableApi.select('table') },
+        ],
+        [
+          { icon: 'eye', label: '查看网格线', title: '无边框表格显示网格线（仅编辑视图）', active: tableApi.showGridlines, onClick: tableApi.onToggleGridlines },
+          { icon: 'table', label: '属性', title: '打开表格属性对话框（表格/行/列/单元格/替代文字）', disabled: readonly, onClick: tableApi.onOpenProperties },
+        ],
+      ],
+    },
+    {
+      name: '绘图',
+      rows: [
+        [
+          { icon: 'edit', label: '绘制表格', title: '暂未实现：绘制表格（留 W3-2）', disabled: true, onClick: () => {} },
+          { icon: 'clearFormatting', label: '橡皮擦', title: '暂未实现：橡皮擦（留 W3-2）', disabled: true, onClick: () => {} },
+        ],
+      ],
+    },
+    {
+      name: '行和列',
+      rows: [
+        [
+          { icon: 'new', label: '在上方插入行', disabled: readonly, onClick: tableApi.insertRowAbove },
+          { icon: 'new', label: '在下方插入行', disabled: readonly, onClick: tableApi.insertRowBelow },
+          { icon: 'arrowRight', label: '在左侧插入列', disabled: readonly, onClick: tableApi.insertColumnLeft },
+          { icon: 'arrowRight', label: '在右侧插入列', disabled: readonly, onClick: tableApi.insertColumnRight },
+        ],
+        [
+          { icon: 'clearFormatting', label: '删除单元格', title: '删除单元格（四选一对话框）', disabled: readonly, onClick: tableApi.onOpenDeleteCells },
+          { icon: 'close', label: '删除行', disabled: readonly, onClick: tableApi.deleteRow },
+          { icon: 'close', label: '删除列', disabled: readonly, onClick: tableApi.deleteColumn },
+          { icon: 'table', label: '删除表格', disabled: readonly, onClick: tableApi.deleteTable },
+        ],
+      ],
+    },
+    {
+      name: '合并',
+      rows: [
+        [
+          { icon: 'table', label: '合并单元格', title: '合并选区相邻单元格（无对话框）', disabled: readonly, onClick: tableApi.merge },
+          { icon: 'clearFormatting', label: '拆分单元格', title: '拆分单元格（列数/行数/拆分前合并）', disabled: readonly, onClick: tableApi.onOpenSplitCell },
+          { icon: 'table', label: '拆分表格', title: '从光标所在行起拆成两张表', disabled: readonly, onClick: tableApi.splitTable },
+        ],
+      ],
+    },
+    {
+      name: '单元格大小',
+      rows: [
+        [
+          { icon: 'new', label: '高度 1cm', title: '行高设为 1cm（约 28.35pt）', disabled: readonly, onClick: () => tableApi.setRowHeightPt(28.35) },
+          { icon: 'close', label: '高度自动', title: '清除指定行高', disabled: readonly, onClick: () => tableApi.setRowHeightPt(null) },
+        ],
+        [
+          { icon: 'select', label: '根据内容', title: '自动调整：根据内容调整表格（清除固定列宽）', disabled: readonly, onClick: () => tableApi.autoFit('content') },
+          { icon: 'readingMode', label: '根据窗口', title: '自动调整：根据窗口调整表格（均分可用宽度）', disabled: readonly, onClick: () => tableApi.autoFit('window') },
+          { icon: 'table', label: '固定列宽', title: '自动调整：固定列宽（均分当前表格宽度）', disabled: readonly, onClick: () => tableApi.autoFit('fixed') },
+        ],
+        [
+          { icon: 'new', label: '分布行', title: '各行高度均分', disabled: readonly, onClick: tableApi.distributeRows },
+          { icon: 'table', label: '分布列', title: '各列宽度均分', disabled: readonly, onClick: tableApi.distributeColumns },
+        ],
+      ],
+    },
+    {
+      name: '对齐方式',
+      rows: [
+        [
+          { icon: 'alignLeft', label: '顶端左对齐', disabled: readonly, onClick: () => { tableApi.setCellVerticalAlign('top'); tableApi.setCellTextAlign('left'); } },
+          { icon: 'alignCenter', label: '顶端居中', disabled: readonly, onClick: () => { tableApi.setCellVerticalAlign('top'); tableApi.setCellTextAlign('center'); } },
+          { icon: 'alignRight', label: '顶端右对齐', disabled: readonly, onClick: () => { tableApi.setCellVerticalAlign('top'); tableApi.setCellTextAlign('right'); } },
+        ],
+        [
+          { icon: 'alignJustify', label: '中部两端对齐', disabled: readonly, onClick: () => { tableApi.setCellVerticalAlign('middle'); tableApi.setCellTextAlign('justify'); } },
+          { icon: 'alignLeft', label: '底端左对齐', disabled: readonly, onClick: () => { tableApi.setCellVerticalAlign('bottom'); tableApi.setCellTextAlign('left'); } },
+          { icon: 'alignCenter', label: '底端居中', disabled: readonly, onClick: () => { tableApi.setCellVerticalAlign('bottom'); tableApi.setCellTextAlign('center'); } },
+        ],
+        [
+          { icon: 'textCase', label: '文字方向', title: '单元格文字方向：水平 / 垂直（sidecar 偏好）', disabled: readonly, onClick: tableApi.cycleTextDirection },
+        ],
+      ],
+    },
+    {
+      name: '数据',
+      rows: [
+        [
+          { icon: 'table', label: '重复标题行', title: '在各页顶端以标题行形式重复出现', disabled: readonly, onClick: tableApi.toggleHeaderRepeat },
+          { icon: 'sort', label: '排序（尚未实现）', disabled: true, onClick: () => {} },
+          { icon: 'paragraphMarks', label: '转换为文本（尚未实现）', disabled: true, onClick: () => {} },
+          { icon: 'edit', label: '公式 fx（尚未实现）', disabled: true, onClick: () => {} },
+        ],
+      ],
+    },
+  ];
+  const tlGroupsRef = useRef<TlGroup[]>(tlGroups);
+  tlGroupsRef.current = tlGroups;
+
+  const tlBodyRef = useRef<HTMLDivElement | null>(null);
+  const tlMoreAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const [tlCollapsed, setTlCollapsed] = useState(0);
+  const [tlMoreOpen, setTlMoreOpen] = useState(false);
+  const tlCollapsedRef = useRef(0);
+  const tlWidthsRef = useRef<number[]>([]);
+
+  // 窄窗口收缩：进入表布局页签时全展开测量各组宽度并缓存；
+  // 容器放不下时从尾部折叠进「更多」溢出菜单（不出现横向滚动条）；
+  // 有富余时反向展开。1280 / 1366 / 1024 由真实测量覆盖，不硬编码断点截断文字。
+  useEffect(() => {
+    if (tab !== 'table-layout') return;
+    tlWidthsRef.current = [];
+    tlCollapsedRef.current = 0;
+    setTlCollapsed(0);
+    const apply = () => {
+      const el = tlBodyRef.current;
+      if (!el) return;
+      const n = tlGroupsRef.current.length;
+      if (n === 0) return;
+      if (tlCollapsedRef.current === 0 || tlWidthsRef.current.length !== n) {
+        tlWidthsRef.current = Array.from(el.children)
+          .slice(0, n)
+          .map((c) => (c as HTMLElement).offsetWidth || 0);
+        if (tlWidthsRef.current.length !== n || tlWidthsRef.current.some((w) => !w)) return;
+      }
+      const widths = tlWidthsRef.current;
+      const available = el.clientWidth;
+      if (available <= 0) return;
+      const MORE_W = 76;
+      let k = 0;
+      while (k < n - 1) {
+        const need = widths.slice(0, n - k).reduce((a, b) => a + b, 0) + (k > 0 ? MORE_W : 0);
+        if (need <= available) break;
+        k += 1;
+      }
+      while (k > 0) {
+        const need = widths.slice(0, n - (k - 1)).reduce((a, b) => a + b, 0) + (k - 1 > 0 ? MORE_W : 0);
+        if (need <= available) k -= 1;
+        else break;
+      }
+      if (k !== tlCollapsedRef.current) {
+        tlCollapsedRef.current = k;
+        setTlCollapsed(k);
+        setTlMoreOpen(false);
+      }
+    };
+    const raf = requestAnimationFrame(apply);
+    const delayed = window.setTimeout(apply, 300);
+    window.addEventListener('resize', apply);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(delayed);
+      window.removeEventListener('resize', apply);
+    };
+  }, [tab]);
 
   const applyFontFamily = (requested: string) => {
     if (!requested) return;
@@ -437,7 +643,7 @@ export function Ribbon(props: RibbonProps) {
         </button>
       </div>
 
-      <div className="w-ribbon">
+      <div className={`w-ribbon${tab === 'table-layout' ? ' w-tl-mode' : ''}`}>
         {tab === 'home' && (
           <>
             <WGroup name="剪贴板">
@@ -897,86 +1103,65 @@ export function Ribbon(props: RibbonProps) {
 
         {tab === 'table-layout' && (
           <>
-            {/* v0.1.11：按 Word「表布局」截图分组重排（表/绘图/行和列/合并/单元格大小/对齐方式/数据），
-                组内 w-ribbon-row 双/三行紧凑堆叠（.w-tl 22px 堆叠按钮），消除单行平铺与纵向空白。
-                按钮集合与行为与 v0.1.9 完全一致（绘图组两项为禁用占位，留 W3-2）。 */}
-            <WGroup name="表">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="select" label="选择单元格" disabled={readonly} onClick={() => props.tableApi.select('cell')} small />
-                <WIconButton icon="select" label="选择行" disabled={readonly} onClick={() => props.tableApi.select('row')} small />
-                <WIconButton icon="select" label="选择列" disabled={readonly} onClick={() => props.tableApi.select('column')} small />
-                <WIconButton icon="select" label="选择表格" disabled={readonly} onClick={() => props.tableApi.select('table')} small />
-              </div>
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="eye" label="查看网格线" title="无边框表格显示网格线（仅编辑视图）" active={props.tableApi.showGridlines} onClick={props.tableApi.onToggleGridlines} small />
-                <WIconButton icon="table" label="属性" title="打开表格属性对话框（表格/行/列/单元格/替代文字）" disabled={readonly} onClick={props.tableApi.onOpenProperties} small />
-              </div>
-            </WGroup>
-            <WGroup name="绘图">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="edit" label="绘制表格" title="暂未实现：绘制表格（留 W3-2）" disabled onClick={() => {}} small />
-                <WIconButton icon="clearFormatting" label="橡皮擦" title="暂未实现：橡皮擦（留 W3-2）" disabled onClick={() => {}} small />
-              </div>
-            </WGroup>
-            <WGroup name="行和列">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="new" label="在上方插入行" disabled={readonly} onClick={props.tableApi.insertRowAbove} small />
-                <WIconButton icon="new" label="在下方插入行" disabled={readonly} onClick={props.tableApi.insertRowBelow} small />
-                <WIconButton icon="arrowRight" label="在左侧插入列" disabled={readonly} onClick={props.tableApi.insertColumnLeft} small />
-                <WIconButton icon="arrowRight" label="在右侧插入列" disabled={readonly} onClick={props.tableApi.insertColumnRight} small />
-              </div>
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="clearFormatting" label="删除单元格" title="删除单元格（四选一对话框）" disabled={readonly} onClick={props.tableApi.onOpenDeleteCells} small />
-                <WIconButton icon="close" label="删除行" disabled={readonly} onClick={props.tableApi.deleteRow} small />
-                <WIconButton icon="close" label="删除列" disabled={readonly} onClick={props.tableApi.deleteColumn} small />
-                <WIconButton icon="table" label="删除表格" disabled={readonly} onClick={props.tableApi.deleteTable} small />
-              </div>
-            </WGroup>
-            <WGroup name="合并">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="table" label="合并单元格" title="合并选区相邻单元格（无对话框）" disabled={readonly} onClick={props.tableApi.merge} small />
-                <WIconButton icon="clearFormatting" label="拆分单元格" title="拆分单元格（列数/行数/拆分前合并）" disabled={readonly} onClick={props.tableApi.onOpenSplitCell} small />
-                <WIconButton icon="table" label="拆分表格" title="从光标所在行起拆成两张表" disabled={readonly} onClick={props.tableApi.splitTable} small />
-              </div>
-            </WGroup>
-            <WGroup name="单元格大小">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="new" label="高度 1cm" title="行高设为 1cm（约 28.35pt）" disabled={readonly} onClick={() => props.tableApi.setRowHeightPt(28.35)} small />
-                <WIconButton icon="close" label="高度自动" title="清除指定行高" disabled={readonly} onClick={() => props.tableApi.setRowHeightPt(null)} small />
-              </div>
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="select" label="根据内容" title="自动调整：根据内容调整表格（清除固定列宽）" disabled={readonly} onClick={() => props.tableApi.autoFit('content')} small />
-                <WIconButton icon="readingMode" label="根据窗口" title="自动调整：根据窗口调整表格（均分可用宽度）" disabled={readonly} onClick={() => props.tableApi.autoFit('window')} small />
-                <WIconButton icon="table" label="固定列宽" title="自动调整：固定列宽（均分当前表格宽度）" disabled={readonly} onClick={() => props.tableApi.autoFit('fixed')} small />
-              </div>
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="new" label="分布行" title="各行高度均分" disabled={readonly} onClick={props.tableApi.distributeRows} small />
-                <WIconButton icon="table" label="分布列" title="各列宽度均分" disabled={readonly} onClick={props.tableApi.distributeColumns} small />
-              </div>
-            </WGroup>
-            <WGroup name="对齐方式">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="alignLeft" label="顶端左对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('top'); props.tableApi.setCellTextAlign('left'); }} small />
-                <WIconButton icon="alignCenter" label="顶端居中" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('top'); props.tableApi.setCellTextAlign('center'); }} small />
-                <WIconButton icon="alignRight" label="顶端右对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('top'); props.tableApi.setCellTextAlign('right'); }} small />
-              </div>
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="alignJustify" label="中部两端对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('middle'); props.tableApi.setCellTextAlign('justify'); }} small />
-                <WIconButton icon="alignLeft" label="底端左对齐" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('bottom'); props.tableApi.setCellTextAlign('left'); }} small />
-                <WIconButton icon="alignCenter" label="底端居中" disabled={readonly} onClick={() => { props.tableApi.setCellVerticalAlign('bottom'); props.tableApi.setCellTextAlign('center'); }} small />
-              </div>
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="textCase" label="文字方向" title="单元格文字方向：水平 / 垂直（sidecar 偏好）" disabled={readonly} onClick={props.tableApi.cycleTextDirection} small />
-              </div>
-            </WGroup>
-            <WGroup name="数据">
-              <div className="w-ribbon-row w-tl">
-                <WIconButton icon="table" label="重复标题行" title="在各页顶端以标题行形式重复出现" disabled={readonly} onClick={props.tableApi.toggleHeaderRepeat} small />
-                <WIconButton icon="sort" label="排序（尚未实现）" disabled onClick={() => {}} small />
-                <WIconButton icon="paragraphMarks" label="转换为文本（尚未实现）" disabled onClick={() => {}} small />
-                <WIconButton icon="edit" label="公式 fx（尚未实现）" disabled onClick={() => {}} small />
-              </div>
-            </WGroup>
+            {/* v0.1.12 P0-2：数据驱动分组 + 窄窗口溢出折叠（不用横向滚动条）。
+                组名标签与组间分隔保留；按钮集合与行为与 v0.1.9 完全一致
+                （绘图组两项为禁用占位，留 W3-2）。 */}
+            <div className="w-tl-groups" ref={tlBodyRef}>
+              {tlGroups.slice(0, tlGroups.length - tlCollapsed).map((g) => (
+                <TlGroupView key={g.name} group={g} />
+              ))}
+              {tlCollapsed > 0 && (
+                <div className="w-ribbon-group w-tl-more">
+                  <div className="w-ribbon-group-body">
+                    <button
+                      ref={tlMoreAnchorRef}
+                      type="button"
+                      className="w-dropdown-btn"
+                      aria-label="更多表布局分组"
+                      title="窄窗口下折叠的表布局分组"
+                      onClick={() => setTlMoreOpen((o) => !o)}
+                    >
+                      <WordIcon name="chevronDown" size={15} />
+                      <span>更多</span>
+                    </button>
+                  </div>
+                  <div className="w-ribbon-group-footer">
+                    <span>更多组</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            {tlMoreOpen && tlCollapsed > 0 && (
+              <TableMenuPortal
+                anchorRef={tlMoreAnchorRef}
+                onClose={() => setTlMoreOpen(false)}
+                menuLabel="表布局折叠分组"
+                minWidth={260}
+              >
+                {tlGroups.slice(tlGroups.length - tlCollapsed).map((g) => (
+                  <div key={g.name} className="w-tl-more-section">
+                    <div className="w-tl-more-title">{g.name}</div>
+                    {g.rows.flat().map((b) => (
+                      <button
+                        key={b.label}
+                        type="button"
+                        role="menuitem"
+                        className="w-tl-more-item"
+                        title={b.title ?? b.label}
+                        disabled={b.disabled}
+                        onClick={() => {
+                          b.onClick();
+                          setTlMoreOpen(false);
+                        }}
+                      >
+                        <WordIcon name={b.icon} size={15} />
+                        <span>{b.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </TableMenuPortal>
+            )}
           </>
         )}
 

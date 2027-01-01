@@ -380,6 +380,19 @@ ok(!tableLayoutV19.includes('w-insert-row'), '表布局页签不应再有单行�
 // 4. 插入 → 表格下拉：网格选择器 + 禁用项 + portal 修复（v0.1.11 P0-1）
 const ribbonSrcV19 = readFileSync(fileURLToPath(new URL('../src/components/Ribbon.tsx', import.meta.url)), 'utf8');
 const wordUiCssV111 = readFileSync(fileURLToPath(new URL('../src/styles/word-ui.css', import.meta.url)), 'utf8');
+
+// v0.1.12 P0-2：按钮态明确化 + 紧凑化 + 窄窗口溢出折叠（不用横向滚动条）
+ok(tableLayoutV19.includes('w-tl-groups'), '表布局应渲染在 w-tl-groups 收纳容器内');
+ok(ribbonSrcV19.includes('更多表布局分组') && ribbonSrcV19.includes('TlGroupView'), '表布局应有溢出折叠菜单与数据驱动分组视图');
+ok(ribbonSrcV19.includes('offsetWidth') && ribbonSrcV19.includes("addEventListener('resize'"), '表布局应按容器实测宽度折叠（resize 触发，不硬编码截断）');
+ok(wordUiCssV111.includes('.w-ribbon.w-tl-mode { overflow-x: hidden; }'), '表布局模式不得出现横向滚动条');
+ok(wordUiCssV111.includes('border: 1px solid var(--border'), '表布局按钮应有描边按钮态（不再是文字链）');
+for (const w of ['1366px', '1280px', '1024px']) {
+  ok(wordUiCssV111.includes(`@media (max-width: ${w})`) && wordUiCssV111.includes('.w-ribbon.w-tl-mode'), `窄窗口收缩断点应存在：${w}`);
+}
+// 七组组名与按钮集合不变（v0.1.9 全集，数量不减）
+for (const g of ['表', '绘图', '行和列', '合并', '单元格大小', '对齐方式', '数据']) ok(tableLayoutV19.includes(`<span>${g}</span>`), `表布局分组名保留：${g}`);
+ok(!tableLayoutV19.includes('page-render-layer') && !tableLayoutV19.includes('data-render-mode'), '表布局改动不得触碰渲染层');
 const insertV19 = renderRibbon({ tab: 'insert' });
 ok(insertV19.includes('aria-label="表格"'), '插入页签应有表格下拉按钮');
 ok(tableDialogsSrc.includes('InsertTableGrid') && tableDialogsSrc.includes('拖动选择表格尺寸'), '网格选择器存在');
