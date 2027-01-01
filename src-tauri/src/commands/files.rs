@@ -375,6 +375,21 @@ pub fn pick_document(
     }
 }
 
+/// v0.1.12 P0-3：只选路径不打开（typ/typz/docx），由前端按扩展名路由
+/// （.docx → 导入转换流程；typ/typz → 既有打开流程）。
+#[tauri::command(async)]
+pub fn pick_document_path(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("TypDoc 文档 (*.typ / *.typz)", &["typ", "typz"])
+        .add_filter("Word 文档 (*.docx)", &["docx"])
+        .blocking_pick_file();
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 pub fn save_document(
     app: AppHandle,
@@ -426,6 +441,8 @@ pub fn pick_save_path(
         "typ" => dialog
             .add_filter("Typst 纯文本 (*.typ)", &["typ"])
             .add_filter("TypDoc 文档 (*.typz)", &["typz"]),
+        // v0.1.12 P0-3：导出 .docx 必须弹出保存对话框且 filter 为「Word 文档 (*.docx)」
+        "docx" => dialog.add_filter("Word 文档 (*.docx)", &["docx"]),
         _ => dialog.add_filter(&ext.to_uppercase(), &[ext.as_str()]),
     };
     let picked = dialog.blocking_save_file();

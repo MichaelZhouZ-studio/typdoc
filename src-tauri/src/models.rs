@@ -41,6 +41,9 @@ pub struct Settings {
     /// fixed-auto / fixed-value / content / window
     #[serde(default = "default_table_insert_autofit")]
     pub table_insert_autofit: String,
+    /// v0.1.12：启动时自动静默检查更新（选项 → 更新）。
+    #[serde(default = "default_true")]
+    pub auto_update_check: bool,
 }
 
 fn default_true() -> bool {
@@ -89,6 +92,7 @@ impl Default for Settings {
             table_insert_cols: 3,
             table_insert_rows: 3,
             table_insert_autofit: "fixed-auto".into(),
+            auto_update_check: true,
         }
     }
 }

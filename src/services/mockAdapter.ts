@@ -182,6 +182,10 @@ export function createMockAdapter(): TypDocBridge {
       return null;
     },
 
+    async pickDocumentPath(): Promise<string | null> {
+      return null;
+    },
+
     async pickSavePath(): Promise<string | null> {
       return null;
     },

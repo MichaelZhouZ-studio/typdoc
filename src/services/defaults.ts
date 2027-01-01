@@ -54,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   openPdfAfterExport: false,
   autoSnapshot: true,
   snapshotLimit: 20,
+  autoUpdateCheck: true,
   tableInsertRemember: false,
   tableInsertCols: 3,
   tableInsertRows: 3,

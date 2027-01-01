@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/core';
-import { listen } from '@tauri-apps/api/event';
 import { Ribbon } from '../components/Ribbon';
 import type { EditMode, RibbonTab } from '../components/Ribbon';
-import { UpdateDialog } from '../components/UpdateDialog';
-import { DocxReportDialog } from '../components/DocxReportDialog';
-import { checkUpdate, type UpdaterApi } from '../services/updaterSources';
 import { FindReplacePanel } from '../components/FindReplacePanel';
 import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
 import { NavigationPanel, SidePanel } from '../components/EditorSidePanels';
@@ -125,6 +121,10 @@ interface EditorPageProps {
   onStats?: (stats: { pageCount: number; wordCount: number }) => void;
   /** v0.1.6：页面设置「设为默认值」回写新建文档默认配置（paper / marginX / marginY）。 */
   onApplySettingsPatch?: (patch: Partial<Settings>) => void;
+  /** v0.1.12 P0-1：打开应用级更新弹窗（与「文件 → 选项 → 更新」共用同一实例）。 */
+  onCheckUpdate: () => void;
+  /** v0.1.12 P0-1：注册「安装更新前保存脏文档」回调（App 层更新流程 await；传 null 注销）。 */
+  onRegisterUpdateSaveGuard?: (fn: (() => Promise<void>) | null) => void;
 }
 
 function walkText(node: JSONContent, fn: (text: string, marks: { type: string; attrs?: Record<string, unknown> }[]) => void) {
@@ -160,6 +160,8 @@ export function EditorPage({
   onOpenBackstage,
   onStats,
   onApplySettingsPatch,
+  onCheckUpdate,
+  onRegisterUpdateSaveGuard,
 }: EditorPageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -277,9 +279,6 @@ export function EditorPage({
   const snapshotsKey = doc.isDraft ? (doc.assetsDir ?? doc.path) : doc.path;
   const [dirty, setDirty] = useState(false);
   const [saveStatus, setSaveStatus] = useState('已保存');
-  // v0.1.10 应用内更新：弹窗开关 + 弹窗内锁源（不写选项页）
-  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
-  const [updateLockedSource, setUpdateLockedSource] = useState<string | null>(null);
   const [previewSvg, setPreviewSvg] = useState<string | null>(null);
   const [compileErrors, setCompileErrors] = useState<string[]>([]);
   const [compileWarnings, setCompileWarnings] = useState<string[]>([]);
@@ -700,8 +699,8 @@ export function EditorPage({
   }, [buildSavableSource, sidecar, onSave, onNotify]);
 
   // 标题栏快速访问工具栏：保存 / 撤销 / 重做 / 查找 / 打印
-  // v0.1.11 W4：导出 .docx（模型 + 页面设置 + 页眉页脚标记）→ 转换报告对话框
-  const [docxExportReport, setDocxExportReport] = useState<ConversionReport | null>(null);
+  // v0.1.11 W4 / v0.1.12 P0-3：导出 .docx（模型 + 页面设置 + 页眉页脚标记）；
+  // 转换报告对话框由 App 层渲染（Backstage 触发时本页 hidden，报告留在本页会不可见）。
   const runExportDocx = useCallback(async () => {
     const editorInstanceNow = editorRef.current;
     if (!editorInstanceNow) {
@@ -710,7 +709,7 @@ export function EditorPage({
     }
     const model = editorInstanceNow.getJSON();
     const hasHeaderFooter = /#set page\([^)]*(header|footer)\s*:/.test(currentSource());
-    const report = await onExportDocx(model, doc.assetsDir ?? null, {
+    await onExportDocx(model, doc.assetsDir ?? null, {
       widthCm: pageSetup.customWidthCm,
       heightCm: pageSetup.customHeightCm,
       marginTopCm: pageSetup.marginTopCm,
@@ -719,7 +718,6 @@ export function EditorPage({
       marginRightCm: pageSetup.marginRightCm,
       hasHeaderFooter,
     });
-    if (report) setDocxExportReport(report);
   }, [currentSource, doc.assetsDir, onExportDocx, onNotify, pageSetup]);
 
 
@@ -758,62 +756,20 @@ export function EditorPage({
     return () => window.clearInterval(id);
   }, [settings.autoSave, settings.autoSaveIntervalSec, dirty, doSave]);
 
-  // ---------------- v0.1.10 应用内更新（P0-1/P0-2/P0-3） ----------------
-  const updaterApi = useMemo<UpdaterApi>(
-    () => ({
-      checkSource: (endpoint, mirrorPrefix, timeoutSecs) =>
-        bridge.updaterCheckSource(endpoint, mirrorPrefix, timeoutSecs),
-      install: () => bridge.updaterInstall(),
-      openManualPage: (url) => bridge.openInShell(url),
-    }),
-    [],
-  );
-
-  // 启动静默检查：延迟 3s、超时受 Rust 侧上限约束、不弹窗不打断编辑；
-  // 有新版本时仅通知栏提示一次，手动升级走「帮助 → 检查更新」。
-  const silentUpdateCheckDone = useRef(false);
+  // ---------------- v0.1.12 P0-1：更新入口上提到应用层 ----------------
+  // 弹窗/静默检查/锁定源均在 App 层（未打开文档也可用）；本页只保留两件事：
+  // 1) 注册「安装更新前保存脏文档」纪律（App 的安装流程会 await）；
+  // 2) 把 Ribbon 帮助页签的「检查更新」接到应用级弹窗（共用同一实例，不复制实现）。
   useEffect(() => {
-    if (silentUpdateCheckDone.current) return;
-    silentUpdateCheckDone.current = true;
-    const timer = window.setTimeout(() => {
-      void checkUpdate(updaterApi)
-        .then((outcome) => {
-          if (outcome.status === 'available') {
-            onNotify(`发现新版本 ${outcome.version}，可在「帮助 → 检查更新」中升级`);
-          }
-        })
-        .catch(() => {
-          // 静默检查失败不打扰用户
-        });
-    }, 3000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 下载进度事件订阅（注入 UpdateDialog，测试/SSR 下可缺省）
-  const subscribeUpdateProgress = useCallback(
-    (cb: (p: { received: number; total: number; done: boolean }) => void) => {
-      let unlisten: (() => void) | undefined;
-      void listen('typdoc-updater-progress', (event) => {
-        cb(event.payload as { received: number; total: number; done: boolean });
-      }).then((fn) => {
-        unlisten = fn;
-      });
-      return () => unlisten?.();
-    },
-    [],
-  );
-
-  // 安装前纪律：有未保存修改先保存（沿用「关闭询问」纪律，不静默丢内容）
-  const handleUpdateInstall = useCallback(
-    async (_version: string, _sourceId: string) => {
+    onRegisterUpdateSaveGuard?.(async () => {
       if (dirty) {
         onNotify('安装更新前先保存文档…');
         await doSave();
       }
-    },
-    [dirty, doSave, onNotify],
-  );
+    });
+    return () => onRegisterUpdateSaveGuard?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, doSave, onRegisterUpdateSaveGuard]);
 
   const jumpToText = useCallback((needle: string) => {
     const editor = editorRef.current;
@@ -1782,7 +1738,7 @@ export function EditorPage({
         onOpenHelp={() => setDialog('help')}
         onOpenShortcuts={() => setDialog('shortcuts')}
         onOpenDocs={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc#readme').catch(() => onNotify('无法打开外部浏览器'))}
-        onCheckUpdate={() => setUpdateDialogOpen(true)}
+        onCheckUpdate={onCheckUpdate}
         onOpenFeedback={() => void bridge.openInShell('https://github.com/MichaelZhouZ-studio/typdoc/issues').catch(() => onNotify('无法打开外部浏览器'))}
         customStyles={customStyles}
         onApplyStyle={applyStyle}
@@ -2021,21 +1977,6 @@ export function EditorPage({
           onReplaceAll={replaceAll}
           onClose={() => setFindOpen(false)}
         />
-      )}
-
-      {updateDialogOpen && (
-        <UpdateDialog
-          api={updaterApi}
-          lockedSource={updateLockedSource}
-          onLockedSourceChange={setUpdateLockedSource}
-          onInstallAccepted={handleUpdateInstall}
-          subscribeProgress={subscribeUpdateProgress}
-          onClose={() => setUpdateDialogOpen(false)}
-        />
-      )}
-
-      {docxExportReport && (
-        <DocxReportDialog report={docxExportReport} fileName={doc.name} onClose={() => setDocxExportReport(null)} />
       )}
 
       {insertTableOpen && (

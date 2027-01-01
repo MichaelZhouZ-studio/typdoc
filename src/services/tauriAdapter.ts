@@ -29,6 +29,7 @@ export function createTauriAdapter(): TypDocBridge {
     saveDocument: (doc) => invoke<DocumentFile>('save_document', { doc }),
     getShortcuts: () => invoke<ShortcutItem[]>('get_shortcuts'),
     pickDocument: () => invoke<DocumentFile | null>('pick_document'),
+    pickDocumentPath: () => invoke<string | null>('pick_document_path'),
     pickSavePath: (defaultName, extension) =>
       invoke<string | null>('pick_save_path', { defaultName, extension }),
     compilePreview: (source, assetsDir = null) =>

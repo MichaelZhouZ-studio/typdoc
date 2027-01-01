@@ -28,9 +28,10 @@ import { DocxReportDialog } from './src/components/DocxReportDialog.tsx';
 import { UPDATE_SOURCES } from './src/services/updaterSources.ts';
 import { defaultHeaderFooter, defaultPageSetup, parseTypstToModel } from './src/editor/typstModel.ts';
 import { EditorPage } from './src/pages/EditorPage.tsx';
+import { SettingsPage } from './src/pages/SettingsPage.tsx';
 import { buildDefaultTypstSource, DEFAULT_SETTINGS } from './src/services/defaults.ts';
 import { buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } from './src/editor/pageGeometry.ts';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, UpdateDialog, DocxReportDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, UpdateDialog, DocxReportDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, SettingsPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
 `;
 
 const out = buildSync({
@@ -45,7 +46,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, UpdateDialog, DocxReportDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, UpdateDialog, DocxReportDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, SettingsPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -464,12 +465,40 @@ ok(!updateDialogSrcV110.includes('@tauri-apps/api'), '更新弹窗不得直接�
 ok(UPDATE_SOURCES.length === 3 && UPDATE_SOURCES[2].mirrorPrefix === null, '源序列应为镜像×2 + 直连兜底');
 ok(UPDATE_SOURCES.every((s) => s.endpoint.includes('updates/latest.json')), '各源 endpoint 均指向静态更新清单');
 ok(!updaterSourcesSrcV110.includes('releases/download/') || UPDATE_SOURCES.every((s) => !s.endpoint.includes('/tree/')), '镜像不用于拉取仓库目录（ghproxy 形态约束）');
-// 3. Ribbon 帮助页签入口 + EditorPage 静默检查/保存纪律
+// 3. Ribbon 帮助页签入口 + v0.1.12 更新入口上提（应用级：App 渲染弹窗与静默检查）
 ok(ribbonSrcV19.includes('检查更新'), '帮助页签应有「检查更新」入口');
-ok(editorSrcV18.includes('checkUpdate(updaterApi)') && editorSrcV18.includes('setTimeout'), 'EditorPage 应有启动静默检查（延迟、不弹窗）');
-ok(editorSrcV18.includes('handleUpdateInstall') && editorSrcV18.includes('await doSave()'), '安装前应先保存脏文档（不静默丢内容）');
-ok(editorSrcV18.includes("listen('typdoc-updater-progress'"), 'EditorPage 应订阅下载进度事件');
-ok(editorSrcV18.includes('<UpdateDialog'), 'EditorPage 应渲染更新弹窗');
+ok(appSrcV111.includes('checkUpdate(updaterApi)') && appSrcV111.includes('setTimeout'), 'App 应有启动静默检查（延迟 3s、不弹窗、未打开文档也执行）');
+ok(appSrcV111.includes('autoUpdateCheck'), '静默检查应受「启动时自动检查更新」开关控制');
+ok(editorSrcV18.includes('await doSave()'), '安装前应先保存脏文档（编辑页注册保存纪律，不静默丢内容）');
+ok(editorSrcV18.includes('onRegisterUpdateSaveGuard'), '编辑页应向 App 注册安装前保存纪律');
+ok(appSrcV111.includes('editorUpdateSaveRef') && appSrcV111.includes('await editorUpdateSaveRef.current?.()'), 'App 安装流程应 await 编辑页保存纪律');
+ok(appSrcV111.includes('<UpdateDialog'), 'App 应渲染更新弹窗（应用级，未打开文档可达）');
+ok(!editorSrcV18.includes('<UpdateDialog'), '更新弹窗不应再留在 EditorPage（避免依赖打开文档）');
+// 3b. v0.1.12 P0-1：选项页「更新」分类（未打开文档也可进入并操作）
+const settingsSrcV112 = readFileSync(fileURLToPath(new URL('../src/pages/SettingsPage.tsx', import.meta.url)), 'utf8');
+ok(settingsSrcV112.includes("{ key: 'update', label: '更新' }"), '选项页应新增「更新」分类');
+ok(settingsSrcV112.includes('onCheckUpdate') && settingsSrcV112.includes('检查更新…'), '选项页更新区应有「检查更新」按钮');
+ok(settingsSrcV112.includes('autoUpdateCheck'), '选项页更新区应有启动自动检查开关');
+ok(settingsSrcV112.includes('updateLockedSource'), '选项页应展示当前锁定源（复用弹窗状态，不新增一套）');
+ok(!settingsSrcV112.includes('typdoc-update-source'), '源选择节点应仍在弹窗内而非选项页');
+ok(settingsSrcV112.includes("v{APP_VERSION}") || settingsSrcV112.includes('当前版本'), '选项页更新区应显示当前版本号');
+const settingsPageHtml = renderToStaticMarkup(React.createElement(SettingsPage, {
+  settings: { ...DEFAULT_SETTINGS },
+  fonts: [],
+  hasActiveDocument: false,
+  onChange: noop,
+  onApplyToCurrent: noop,
+  onClearRecent: noop,
+  onCleanupSnapshots: noop,
+  onManageDrafts: noop,
+  onShowShortcuts: noop,
+  onShowNotice: noop,
+  onCheckUpdate: noop,
+  updateLockedSource: null,
+  onClose: noop,
+}));
+ok(settingsPageHtml.includes('TypDoc 选项') && settingsPageHtml.includes('>更新<'), '选项页 SSR 应渲染且分类含「更新」');
+ok(settingsPageHtml.includes('>取消<') && settingsPageHtml.includes('>应用<') && settingsPageHtml.includes('>确定<'), '选项页底部确定/取消/应用保持不变');
 // 4. 弹窗不触碰编辑态单层与分页预览互斥（弹窗为独立 overlay，不改 stage 结构）
 ok(!updateDialogSrcV110.includes('page-render-layer') && !updateDialogSrcV110.includes('data-render-mode'), '更新弹窗不得触碰编辑/预览渲染层');
 
@@ -490,5 +519,15 @@ ok(backstageSrcV111.includes("key: 'exportDocx'"), 'Backstage 应有导出 Word(
 ok(editorSrcV18.includes("'exportdocx'") && editorSrcV18.includes('onExportDocx'), 'EditorPage 应接线 docx 导出快捷事件');
 ok(editorSrcV18.includes('hasHeaderFooter'), 'docx 导出应带页眉页脚标记');
 ok(appSrcV111.includes('建议另存为 .typz 以保留完整编辑状态'), '导入后应提示另存为 .typz');
+
+// ==================== §v0.1.12 P0-3 docx 入口接通 ====================
+const filesRsSrcV112 = readFileSync(fileURLToPath(new URL('../src-tauri/src/commands/files.rs', import.meta.url)), 'utf8');
+ok(filesRsSrcV112.includes('pick_document_path') && filesRsSrcV112.includes('"Word 文档 (*.docx)"'), '打开对话框应有 docx 过滤器（pick_document_path）');
+ok(/"docx" => dialog\.add_filter\("Word 文档 \(\*\.docx\)"/.test(filesRsSrcV112), '保存对话框 docx 分支 filter 应为「Word 文档 (*.docx)」');
+ok(appSrcV111.includes('pickDocumentPath') && appSrcV111.includes("endsWith('.docx')"), '打开应按扩展名路由：.docx → 导入转换流程');
+ok(appSrcV111.includes('importDocxFromPath'), '导入流程应可从任意 .docx 路径触发（打开对话框与专用按钮共用）');
+ok(appSrcV111.includes('setDocxReport({ report: result.report'), '导出转换报告应由 App 层触发（Backstage 下 editor-mount hidden，报告留在 EditorPage 不可见）');
+ok(!editorSrcV18.includes('<DocxReportDialog'), '转换报告对话框不应再渲染在 EditorPage 内');
+ok(appSrcV111.includes('<DocxReportDialog'), '转换报告对话框应在 App 层渲染（导入/导出共用）');
 
 console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量 + v0.1.9 表格进阶 + v0.1.10 更新 + v0.1.11 docx)`);

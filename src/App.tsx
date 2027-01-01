@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -21,6 +21,8 @@ import { sanitizeDefaultFont } from './services/fonts';
 import { bridge } from './services';
 import { serializeModelToTypst, applyPageSetupToPreamble, type DocNode } from './editor/typstModel';
 import { DocxReportDialog } from './components/DocxReportDialog';
+import { UpdateDialog } from './components/UpdateDialog';
+import { checkUpdate, type UpdaterApi } from './services/updaterSources';
 import type {
   DocumentFile,
   DraftInfo,
@@ -86,6 +88,8 @@ export default function App() {
   const guardRef = useRef<EditorGuard | null>(null);
   const activeDocRef = useRef<DocumentFile | null>(null);
   activeDocRef.current = activeDoc;
+  const settingsRef = useRef<Settings>(settings);
+  settingsRef.current = settings;
   const leaveEditorRef = useRef<(action: () => void | Promise<void>) => Promise<void>>(
     async () => {},
   );
@@ -296,17 +300,6 @@ export default function App() {
     [enterDoc, notify],
   );
 
-  const handlePickFile = useCallback(async () => {
-    try {
-      const doc = await bridge.pickDocument();
-      if (!doc) return;
-      enterDoc(doc);
-      await refreshRecent();
-    } catch (error) {
-      notify(`打开失败：${String(error)}`);
-    }
-  }, [enterDoc, notify, refreshRecent]);
-
   const handleSave = useCallback(
     async (content: string, sidecar: SidecarData | null) => {
       if (!activeDoc) return;
@@ -381,69 +374,156 @@ export default function App() {
   // ---------------- v0.1.11 W4：docx 互操作 ----------------
   const [docxReport, setDocxReport] = useState<{ report: ConversionReport; fileName: string } | null>(null);
 
-  // 打开 .docx：选择 → 导入 → 组装内容（默认 preamble + 模型序列化 + 页面设置）→ 进入编辑页
-  const handlePickDocx = useCallback(async () => {
-    try {
-      const picked = await bridge.pickDocxDocument();
-      if (!picked) return;
-      const result = await bridge.docxImport(picked);
-      const model = result.model as DocNode;
-      const preambleLines = buildDefaultPreambleLines(result.docName, settings);
-      let source = serializeModelToTypst(preambleLines, model);
-      if (result.pageSetup) {
-        const ps = result.pageSetup;
-        const margin = ps.margin ?? {};
-        source = applyPageSetupToPreamble(source.split('\n'), {
-          paper: 'custom',
-          customWidthCm: ps.widthCm,
-          customHeightCm: ps.heightCm,
-          orientation: 'portrait',
-          marginTopCm: Number(margin.top ?? 2.54),
-          marginBottomCm: Number(margin.bottom ?? 2.54),
-          marginLeftCm: Number(margin.left ?? 3.17),
-          marginRightCm: Number(margin.right ?? 3.17),
-          gutterCm: 0,
-          gutterPosition: 'left',
-          columns: 1,
-          sectionStart: 'new-page',
-          cancelEndnotes: false,
-        } as never).join('\n');
+  // ---------------- v0.1.12 P0-1：更新入口上提到应用层（不依赖打开文档） ----------------
+  // 弹窗/锁定源/静默检查只此一份：编辑页「帮助 → 检查更新」与「文件 → 选项 → 更新」共用。
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [updateLockedSource, setUpdateLockedSource] = useState<string | null>(null);
+  /** 编辑页注册的安装前保存纪律（脏文档先保存），安装流程会 await。 */
+  const editorUpdateSaveRef = useRef<(() => Promise<void>) | null>(null);
+
+  const updaterApi = useMemo<UpdaterApi>(
+    () => ({
+      checkSource: (endpoint, mirrorPrefix, timeoutSecs) =>
+        bridge.updaterCheckSource(endpoint, mirrorPrefix, timeoutSecs),
+      install: () => bridge.updaterInstall(),
+      openManualPage: (url) => bridge.openInShell(url),
+    }),
+    [],
+  );
+
+  // 启动静默检查：延迟 3s、超时受 Rust 侧上限约束、不弹窗不打断；
+  // 有新版本时仅通知栏提示一次，手动升级走「帮助 → 检查更新」或「文件 → 选项 → 更新」。
+  const silentUpdateCheckDone = useRef(false);
+  useEffect(() => {
+    if (silentUpdateCheckDone.current) return;
+    silentUpdateCheckDone.current = true;
+    if (!settingsRef.current.autoUpdateCheck) return;
+    const timer = window.setTimeout(() => {
+      void checkUpdate(updaterApi)
+        .then((outcome) => {
+          if (outcome.status === 'available') {
+            notify(`发现新版本 ${outcome.version}，可在「帮助 → 检查更新」或「文件 → 选项 → 更新」中升级`);
+          }
+        })
+        .catch(() => {
+          // 静默检查失败不打扰用户
+        });
+    }, 3000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 下载进度事件订阅（注入 UpdateDialog，测试/SSR 下可缺省）
+  const subscribeUpdateProgress = useCallback(
+    (cb: (p: { received: number; total: number; done: boolean }) => void) => {
+      let unlisten: (() => void) | undefined;
+      void listen('typdoc-updater-progress', (event) => {
+        cb(event.payload as { received: number; total: number; done: boolean });
+      }).then((fn) => {
+        unlisten = fn;
+      });
+      return () => unlisten?.();
+    },
+    [],
+  );
+
+  // 安装前纪律：由编辑页注册的保存回调完成（脏文档先保存，沿用「关闭询问」纪律）
+  const handleUpdateInstall = useCallback(async () => {
+    await editorUpdateSaveRef.current?.();
+  }, []);
+
+  // 从 .docx 路径导入：模型 → 组装内容（默认 preamble + 模型序列化 + 页面设置）→ 进入编辑页 + 转换报告
+  const importDocxFromPath = useCallback(
+    async (picked: string) => {
+      try {
+        const result = await bridge.docxImport(picked);
+        const model = result.model as DocNode;
+        const preambleLines = buildDefaultPreambleLines(result.docName, settings);
+        let source = serializeModelToTypst(preambleLines, model);
+        if (result.pageSetup) {
+          const ps = result.pageSetup;
+          const margin = ps.margin ?? {};
+          source = applyPageSetupToPreamble(source.split('\n'), {
+            paper: 'custom',
+            customWidthCm: ps.widthCm,
+            customHeightCm: ps.heightCm,
+            orientation: 'portrait',
+            marginTopCm: Number(margin.top ?? 2.54),
+            marginBottomCm: Number(margin.bottom ?? 2.54),
+            marginLeftCm: Number(margin.left ?? 3.17),
+            marginRightCm: Number(margin.right ?? 3.17),
+            gutterCm: 0,
+            gutterPosition: 'left',
+            columns: 1,
+            sectionStart: 'new-page',
+            cancelEndnotes: false,
+          } as never).join('\n');
+        }
+        const doc: DocumentFile = {
+          name: `${result.docName}.typz`,
+          path: '',
+          format: 'typ',
+          content: source,
+          modifiedAt: new Date().toISOString(),
+          sidecar: null,
+          assetsDir: result.assetsDir,
+          isDraft: false,
+        };
+        enterDoc(doc);
+        notify(`已从 .docx 导入「${result.docName}」：建议另存为 .typz 以保留完整编辑状态`);
+        setDocxReport({ report: result.report, fileName: result.docName });
+      } catch (error) {
+        notify(`导入 .docx 失败：${String(error)}`);
       }
-      const doc: DocumentFile = {
-        name: `${result.docName}.typz`,
-        path: '',
-        format: 'typ',
-        content: source,
-        modifiedAt: new Date().toISOString(),
-        sidecar: null,
-        assetsDir: result.assetsDir,
-        isDraft: false,
-      };
-      enterDoc(doc);
-      notify(`已从 .docx 导入「${result.docName}」：建议另存为 .typz 以保留完整编辑状态`);
-      setDocxReport({ report: result.report, fileName: result.docName });
+    },
+    [enterDoc, notify, settings],
+  );
+
+  // 打开 .docx：选择 → 导入（Backstage「打开 Word 文档(.docx)」按钮）
+  const handlePickDocx = useCallback(async () => {
+    const picked = await bridge.pickDocxDocument();
+    if (!picked) return;
+    await importDocxFromPath(picked);
+  }, [importDocxFromPath]);
+
+  // 打开文件：v0.1.12 P0-3 起对话框含「Word 文档 (*.docx)」过滤器；按扩展名路由
+  // （.docx → 导入转换流程 + 转换报告；typ/typz → 既有打开流程）。
+  const handlePickFile = useCallback(async () => {
+    try {
+      const picked = await bridge.pickDocumentPath();
+      if (!picked) return;
+      if (picked.toLowerCase().endsWith('.docx')) {
+        await importDocxFromPath(picked);
+        return;
+      }
+      await handleOpenPath(picked);
+      await refreshRecent();
     } catch (error) {
-      notify(`导入 .docx 失败：${String(error)}`);
+      notify(`打开失败：${String(error)}`);
     }
-  }, [enterDoc, notify, settings]);
+  }, [handleOpenPath, importDocxFromPath, notify, refreshRecent]);
 
   // 导出 .docx：由 EditorPage 通过快捷事件触发（模型/页面设置在编辑器侧）
+  // v0.1.12 P0-3：转换报告对话框上提到 App 层渲染——Backstage 触发时 editor-mount 为
+  // display:none，报告留在 EditorPage 内会不可见（v0.1.11「弹不出对话框」感知根因之一）。
   const handleExportDocx = useCallback(
     async (model: unknown, assetsDir: string | null, pageSetup: DocxPageSetup | null): Promise<ConversionReport | null> => {
-      if (!activeDoc) return null;
+      const currentDoc = activeDocRef.current;
+      if (!currentDoc) return null;
       try {
-        const stem = activeDoc.name.replace(/\.(typz|typ|docx)$/i, '') || '文档';
+        const stem = currentDoc.name.replace(/\.(typz|typ|docx)$/i, '') || '文档';
         const target = await bridge.pickSavePath(`${stem}.docx`, 'docx');
         if (!target) return null;
         const result = await bridge.docxExport(target, model, assetsDir, pageSetup);
         notify(`Word 文档已导出：${result.path}（${result.bytes} 字节）`);
+        setDocxReport({ report: result.report, fileName: currentDoc.name });
         return result.report;
       } catch (error) {
         notify(`导出 .docx 失败：${String(error)}`);
         return null;
       }
     },
-    [activeDoc, notify],
+    [notify],
   );
 
   const handlePromptChoice = useCallback(
@@ -658,6 +738,8 @@ export default function App() {
                     onManageDrafts={openDraftsManager}
                     onShowShortcuts={() => setDialog('shortcuts')}
                     onShowNotice={() => setDialog('notice')}
+                    onCheckUpdate={() => setUpdateDialogOpen(true)}
+                    updateLockedSource={updateLockedSource}
                     onClose={() => setView('start')}
                   />
                 )}
@@ -685,6 +767,10 @@ export default function App() {
                 onOpenBackstage={openBackstage}
                 onStats={setDocStats}
                 onApplySettingsPatch={updateSettings}
+                onCheckUpdate={() => setUpdateDialogOpen(true)}
+                onRegisterUpdateSaveGuard={(fn) => {
+                  editorUpdateSaveRef.current = fn;
+                }}
               />
             </div>
           )}
@@ -760,6 +846,16 @@ export default function App() {
         />
       )}
       {docxReport && <DocxReportDialog report={docxReport.report} fileName={docxReport.fileName} onClose={() => setDocxReport(null)} />}
+      {updateDialogOpen && (
+        <UpdateDialog
+          api={updaterApi}
+          lockedSource={updateLockedSource}
+          onLockedSourceChange={setUpdateLockedSource}
+          onInstallAccepted={handleUpdateInstall}
+          subscribeProgress={subscribeUpdateProgress}
+          onClose={() => setUpdateDialogOpen(false)}
+        />
+      )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </ThemeProvider>
   );

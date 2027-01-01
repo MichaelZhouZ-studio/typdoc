@@ -89,6 +89,7 @@ pub fn run() {
             commands::files::create_blank_document,
             commands::files::open_document,
             commands::files::pick_document,
+            commands::files::pick_document_path,
             commands::files::save_document,
             commands::files::save_document_as,
             commands::files::pick_save_path,

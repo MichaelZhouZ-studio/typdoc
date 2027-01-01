@@ -29,6 +29,8 @@ export interface Settings {
   tableInsertCols: number;
   tableInsertRows: number;
   tableInsertAutofit: string;
+  /** v0.1.12：启动时自动静默检查更新（3s 延迟、不阻塞、不弹窗）。 */
+  autoUpdateCheck: boolean;
 }
 
 export interface RecentFile {
@@ -197,6 +199,8 @@ export interface TypDocBridge {
   getShortcuts(): Promise<ShortcutItem[]>;
   /** 调用系统原生打开对话框；取消时返回 null。 */
   pickDocument(): Promise<DocumentFile | null>;
+  /** v0.1.12 P0-3：只选路径不打开（typ/typz/docx），前端按扩展名路由。 */
+  pickDocumentPath(): Promise<string | null>;
   pickSavePath(defaultName: string, extension: string): Promise<string | null>;
   compilePreview(source: string, assetsDir?: string | null): Promise<CompileResult>;
   /** 阶段 B：逐页真实渲染（页面几何 + 单页 SVG）。 */

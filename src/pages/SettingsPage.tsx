@@ -18,8 +18,9 @@ import {
 } from '../theme/themes';
 import type { ThemeScheme, ThemeSkin } from '../theme/themes';
 import { useTheme } from '../theme/ThemeProvider';
+import { UPDATE_SOURCES } from '../services/updaterSources';
 
-type Category = 'general' | 'display' | 'save' | 'language' | 'advanced' | 'about';
+type Category = 'general' | 'display' | 'save' | 'language' | 'advanced' | 'update' | 'about';
 
 interface SettingsPageProps {
   settings: Settings;
@@ -32,6 +33,10 @@ interface SettingsPageProps {
   onManageDrafts: () => void;
   onShowShortcuts: () => void;
   onShowNotice: () => void;
+  /** v0.1.12 P0-1：打开应用级更新弹窗（与编辑页「帮助 → 检查更新」共用同一实例）。 */
+  onCheckUpdate: () => void;
+  /** v0.1.12 P0-1：当前锁定的更新源（null = 自动）；源选择在更新弹窗内，此处只展示。 */
+  updateLockedSource: string | null;
   onClose: () => void;
 }
 
@@ -41,6 +46,7 @@ const CATEGORIES: { key: Category; label: string }[] = [
   { key: 'save', label: '保存' },
   { key: 'language', label: '语言' },
   { key: 'advanced', label: '高级' },
+  { key: 'update', label: '更新' },
   { key: 'about', label: '关于' },
 ];
 
@@ -86,6 +92,8 @@ export function SettingsPage({
   onManageDrafts,
   onShowShortcuts,
   onShowNotice,
+  onCheckUpdate,
+  updateLockedSource,
   onClose,
 }: SettingsPageProps) {
   const [category, setCategory] = useState<Category>('general');
@@ -376,6 +384,36 @@ export function SettingsPage({
                 <button type="button" className="btn" onClick={() => setDraft({ ...DEFAULT_SETTINGS })}>
                   恢复默认值（需点确定或应用）
                 </button>
+              </Field>
+            </section>
+          )}
+
+          {category === 'update' && (
+            <section className="options-group">
+              <h2 className="options-group-title">应用内更新</h2>
+              <p className="field-hint" style={{ marginBottom: 10 }}>
+                应用级功能：未打开任何文档时也可在此检查与安装更新。安装前若有未保存修改会先自动保存。
+              </p>
+              <Field label="当前版本">v{APP_VERSION}</Field>
+              <Field label="检查更新" hint="多源自动回退：镜像优先，失败自动切换到 GitHub 直连">
+                <button type="button" className="btn primary" onClick={onCheckUpdate}>
+                  检查更新…
+                </button>
+              </Field>
+              <Toggle
+                label="启动时自动检查更新（静默，3 秒后执行，不弹窗不打断）"
+                checked={draft.autoUpdateCheck}
+                onToggle={(v) => set('autoUpdateCheck', v)}
+              />
+              <Field
+                label="更新源"
+                hint="源选择与锁定在「检查更新」弹窗内进行（弹窗内锁定，此处只展示当前状态）"
+              >
+                <span className="field-hint" style={{ fontSize: 12 }}>
+                  {updateLockedSource
+                    ? `已锁定：仅使用 ${UPDATE_SOURCES.find((s) => s.id === updateLockedSource)?.label ?? updateLockedSource}`
+                    : '自动（镜像 ghfast.top → ghproxy.net → GitHub 直连，任一成功即止）'}
+                </span>
               </Field>
             </section>
           )}
