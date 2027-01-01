@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Ribbon } from '../components/Ribbon';
 import type { EditMode, RibbonTab } from '../components/Ribbon';
 import { UpdateDialog } from '../components/UpdateDialog';
+import { DocxReportDialog } from '../components/DocxReportDialog';
 import { checkUpdate, type UpdaterApi } from '../services/updaterSources';
 import { FindReplacePanel } from '../components/FindReplacePanel';
 import { PrintPreviewDialog } from '../components/PrintPreviewDialog';
@@ -93,6 +94,8 @@ import { APP_AUTHOR } from '../services/defaults';
 import { bridge } from '../services';
 import type {
   CommentItem,
+  ConversionReport,
+  DocxPageSetup,
   DocumentFile,
   EditorGuard,
   PageRender,
@@ -112,6 +115,8 @@ interface EditorPageProps {
   onSave: (content: string, sidecar: SidecarData | null) => Promise<void>;
   onSaveAs: (format: 'typ' | 'typz', content: string, sidecar: SidecarData | null) => Promise<void>;
   onExportPdf: (content: string) => Promise<void>;
+  /** v0.1.11 W4：导出 .docx（模型 + 页面设置），返回转换报告；取消返回 null。 */
+  onExportDocx: (model: unknown, assetsDir: string | null, pageSetup: DocxPageSetup | null) => Promise<ConversionReport | null>;
   onBack: () => void;
   onNewBlank: () => void;
   onOpen: () => void;
@@ -147,6 +152,7 @@ export function EditorPage({
   onSave,
   onSaveAs,
   onExportPdf,
+  onExportDocx,
   onBack,
   onNewBlank,
   onOpen,
@@ -694,6 +700,29 @@ export function EditorPage({
   }, [buildSavableSource, sidecar, onSave, onNotify]);
 
   // 标题栏快速访问工具栏：保存 / 撤销 / 重做 / 查找 / 打印
+  // v0.1.11 W4：导出 .docx（模型 + 页面设置 + 页眉页脚标记）→ 转换报告对话框
+  const [docxExportReport, setDocxExportReport] = useState<ConversionReport | null>(null);
+  const runExportDocx = useCallback(async () => {
+    const editorInstanceNow = editorRef.current;
+    if (!editorInstanceNow) {
+      onNotify('编辑器尚未就绪，已取消导出');
+      return;
+    }
+    const model = editorInstanceNow.getJSON();
+    const hasHeaderFooter = /#set page\([^)]*(header|footer)\s*:/.test(currentSource());
+    const report = await onExportDocx(model, doc.assetsDir ?? null, {
+      widthCm: pageSetup.customWidthCm,
+      heightCm: pageSetup.customHeightCm,
+      marginTopCm: pageSetup.marginTopCm,
+      marginBottomCm: pageSetup.marginBottomCm,
+      marginLeftCm: pageSetup.marginLeftCm,
+      marginRightCm: pageSetup.marginRightCm,
+      hasHeaderFooter,
+    });
+    if (report) setDocxExportReport(report);
+  }, [currentSource, doc.assetsDir, onExportDocx, onNotify, pageSetup]);
+
+
   useEffect(() => {
     const onQuick = (event: Event) => {
       const kind = (event as CustomEvent<string>).detail;
@@ -709,15 +738,16 @@ export function EditorPage({
           break;
         }
         case 'exportpdf': void onExportPdf(currentSource()); break;
+        case 'exportdocx': void runExportDocx(); break;
         default: break;
       }
     };
-    const kinds = ['save', 'undo', 'redo', 'find', 'print', 'saveas', 'exportpdf'];
+    const kinds = ['save', 'undo', 'redo', 'find', 'print', 'saveas', 'exportpdf', 'exportdocx'];
     for (const kind of kinds) window.addEventListener(`typdoc-quick-${kind}`, onQuick);
     return () => {
       for (const kind of kinds) window.removeEventListener(`typdoc-quick-${kind}`, onQuick);
     };
-  }, [doSave, buildSavableSource, currentSource, sidecar, onSaveAs, onExportPdf]);
+  }, [doSave, buildSavableSource, currentSource, sidecar, onSaveAs, onExportPdf, runExportDocx]);
 
   // 自动保存框架：按选项间隔触发
   useEffect(() => {
@@ -2002,6 +2032,10 @@ export function EditorPage({
           subscribeProgress={subscribeUpdateProgress}
           onClose={() => setUpdateDialogOpen(false)}
         />
+      )}
+
+      {docxExportReport && (
+        <DocxReportDialog report={docxExportReport} fileName={doc.name} onClose={() => setDocxExportReport(null)} />
       )}
 
       {insertTableOpen && (

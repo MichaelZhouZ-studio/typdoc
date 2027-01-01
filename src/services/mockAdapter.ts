@@ -9,6 +9,8 @@ import type {
   ShortcutItem,
   TypDocBridge,
   UpdaterCheckResult,
+  DocxImportResult,
+  DocxExportResult,
 } from './types';
 
 const RECENT_KEY = 'typdoc.recent.v1';
@@ -310,6 +312,18 @@ export function createMockAdapter(): TypDocBridge {
 
     async updaterInstall(): Promise<void> {
       throw new Error('应用内更新需要 Tauri 桌面版');
+    },
+
+    async pickDocxDocument(): Promise<string | null> {
+      throw new Error('docx 互操作需要 Tauri 桌面版');
+    },
+
+    async docxImport(): Promise<DocxImportResult> {
+      throw new Error('docx 互操作需要 Tauri 桌面版');
+    },
+
+    async docxExport(): Promise<DocxExportResult> {
+      throw new Error('docx 互操作需要 Tauri 桌面版');
     },
   };
 }

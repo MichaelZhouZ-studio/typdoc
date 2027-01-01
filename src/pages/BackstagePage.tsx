@@ -13,6 +13,7 @@ export type BackstageSection =
   | 'save'
   | 'saveAs'
   | 'exportPdf'
+  | 'exportDocx'
   | 'exportImage'
   | 'print'
   | 'export'
@@ -33,6 +34,8 @@ interface BackstagePageProps {
   onNewBlank: () => void;
   onOpenPath: (path: string) => void;
   onPickFile: () => void;
+  onPickDocx: () => void;
+  onExportDocx: () => void;
   onSave: () => void;
   onSaveAs: () => void;
   onExportPdf: () => void;
@@ -57,6 +60,7 @@ const SECONDARY: { key: BackstageSection; label: string; icon: WordIconName }[] 
   { key: 'saveAs', label: '另存为', icon: 'document' },
   { key: 'exportPdf', label: '导出 PDF', icon: 'exportPdf' },
   { key: 'exportImage', label: '导出图片', icon: 'exportImage' },
+  { key: 'exportDocx', label: '导出 Word(.docx)', icon: 'document' },
   { key: 'print', label: '打印', icon: 'print' },
   { key: 'export', label: '导出', icon: 'export' },
   { key: 'close', label: '关闭', icon: 'close' },
@@ -88,6 +92,9 @@ export function BackstagePage(props: BackstagePageProps) {
         break;
       case 'exportImage':
         props.onExportImage();
+        break;
+      case 'exportDocx':
+        props.onExportDocx();
         break;
       case 'print':
         props.onPrint();
@@ -178,6 +185,11 @@ export function BackstagePage(props: BackstagePageProps) {
                 <span className="word-template-label">空白文档</span>
               </button>
             </div>
+            <div className="word-info-actions" style={{ marginBottom: 8 }}>
+              <button type="button" className="word-primary-button" onClick={props.onPickDocx} title="打开 .docx 文件并转换为可编辑文档（含转换报告）">
+                打开 Word 文档（.docx）…
+              </button>
+            </div>
             <RecentFilesList
               recent={props.recent}
               keyword={props.keyword}
@@ -224,7 +236,7 @@ export function BackstagePage(props: BackstagePageProps) {
           </div>
         ) : (
           <div className="word-info-page">
-            <h1 className="word-info-title">{{ share: '共享', save: '保存', saveAs: '另存为', exportPdf: '导出 PDF', exportImage: '导出图片', print: '打印', export: '导出', close: '关闭', open: '打开', new: '新建', newFromTemplate: '从模板新建', home: '开始' }[section]}</h1>
+            <h1 className="word-info-title">{{ share: '共享', save: '保存', saveAs: '另存为', exportPdf: '导出 PDF', exportDocx: '导出 Word(.docx)', exportImage: '导出图片', print: '打印', export: '导出', close: '关闭', open: '打开', new: '新建', newFromTemplate: '从模板新建', home: '开始' }[section]}</h1>
             <p className="word-info-hint">
               {section === 'share'
                 ? 'TypDoc 仅在本机处理文档，不提供云共享或登录；可通过「另存为」将 .typz / .typ 文件保存到本地后自行分发。'

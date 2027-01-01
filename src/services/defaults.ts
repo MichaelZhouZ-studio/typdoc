@@ -73,7 +73,8 @@ function escapeTypstString(value: string): string {
  * 生成干净、可独立编译的新建文档默认 Typst 源码。
  * 字号使用 pointless-size 的 zh()，默认 zh(5) 即五号 10.5pt。
  */
-export function buildDefaultTypstSource(title: string, settings: Settings): string {
+/** v0.1.11 W4：默认 preamble 行（供 docx 导入等非空白文档场景复用）。 */
+export function buildDefaultPreambleLines(title: string, settings: Settings): string[] {
   const fontChain = [settings.defaultFont, ...FALLBACK_FONTS.filter((f) => f !== settings.defaultFont)];
   const fontTuple = fontChain.map((f) => `"${escapeTypstString(f)}"`).join(', ');
   const safeTitle = escapeTypstString(title);
@@ -88,12 +89,11 @@ export function buildDefaultTypstSource(title: string, settings: Settings): stri
     `  size: zh(${settings.defaultFontSizeArg}),`,
     ')',
     '#set par(justify: true, first-line-indent: (amount: 2em, all: true))',
-    '',
-    `= ${title}`,
-    '',
-    '在这里开始输入正文。',
-    '',
-  ].join('\n');
+  ];
+}
+
+export function buildDefaultTypstSource(title: string, settings: Settings): string {
+  return [...buildDefaultPreambleLines(title, settings), '', `= ${title}`, '', '在这里开始输入正文。', ''].join('\n');
 }
 
 export function formatDateTime(iso: string): string {

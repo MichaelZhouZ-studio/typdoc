@@ -20,4 +20,8 @@ export type {
   SidecarData,
   SuggestionItem,
   TypDocBridge,
+  ConversionReport,
+  DocxImportResult,
+  DocxExportResult,
+  DocxPageSetup,
 } from './types';

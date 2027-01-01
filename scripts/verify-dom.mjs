@@ -24,12 +24,13 @@ import { ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDial
 import { TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } from './src/components/TableDialogs.tsx';
 import { CrossReferenceDialog } from './src/components/InsertDialogs.tsx';
 import { UpdateDialog } from './src/components/UpdateDialog.tsx';
+import { DocxReportDialog } from './src/components/DocxReportDialog.tsx';
 import { UPDATE_SOURCES } from './src/services/updaterSources.ts';
 import { defaultHeaderFooter, defaultPageSetup, parseTypstToModel } from './src/editor/typstModel.ts';
 import { EditorPage } from './src/pages/EditorPage.tsx';
 import { buildDefaultTypstSource, DEFAULT_SETTINGS } from './src/services/defaults.ts';
 import { buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt } from './src/editor/pageGeometry.ts';
-export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, UpdateDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
+export { React, renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx, CrossReferenceDialog, UpdateDialog, DocxReportDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt };
 `;
 
 const out = buildSync({
@@ -44,7 +45,7 @@ const out = buildSync({
 const dir = mkdtempSync(join(tmpdir(), 'typdoc-dom-'));
 const file = join(dir, 'dom.cjs');
 writeFileSync(file, out);
-const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, UpdateDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
+const { renderToStaticMarkup, Ribbon, SidePanel, NavigationPanel, PageRenderLayer, React, ApplyStylesDialog, CreateStyleDialog, HeaderFooterDialog, PageSetupDialog, TextBoxDialog, TocDialog, CrossReferenceDialog, UpdateDialog, DocxReportDialog, UPDATE_SOURCES, defaultHeaderFooter, defaultPageSetup, parseTypstToModel, EditorPage, buildDefaultTypstSource, DEFAULT_SETTINGS, buildLayoutCssVars, extractLayoutMetrics, caretPageFromOffset, parsePageMarginsPt, TablePropertiesDialog, SplitCellDialog, DeleteCellsDialog, InsertTableDialogEx } = createRequire(import.meta.url)(file);
 
 let passed = 0;
 const ok = (cond, msg) => {
@@ -290,6 +291,9 @@ ok(layerNoModeV17.includes('aria-label="Typst 真实排版分页预览"') && !la
 
 // ---- v0.1.8：A1–A14 可组件级覆盖项 + 测量驱动布局纯函数 ----
 const editorSrcV18 = readFileSync(fileURLToPath(new URL('../src/pages/EditorPage.tsx', import.meta.url)), 'utf8');
+const bridgeSrcV111 = readFileSync(fileURLToPath(new URL('../src/services/tauriAdapter.ts', import.meta.url)), 'utf8');
+const backstageSrcV111 = readFileSync(fileURLToPath(new URL('../src/pages/BackstagePage.tsx', import.meta.url)), 'utf8');
+const appSrcV111 = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
 const globalCssV18 = readFileSync(fileURLToPath(new URL('../src/styles/global.css', import.meta.url)), 'utf8');
 ok(editorSrcV18.includes("useState<RenderStageMode>('off')"), 'A6 编辑态默认 renderMode=off');
 ok(editorSrcV18.includes('pagesMode && renderPages.length > 0 && (\n                <PageRenderLayer pages={renderPages} />'), '分页预览与编辑态互斥：PageRenderLayer 只在 pages 分支渲染');
@@ -469,4 +473,22 @@ ok(editorSrcV18.includes('<UpdateDialog'), 'EditorPage 应渲染更新弹窗');
 // 4. 弹窗不触碰编辑态单层与分页预览互斥（弹窗为独立 overlay，不改 stage 结构）
 ok(!updateDialogSrcV110.includes('page-render-layer') && !updateDialogSrcV110.includes('data-render-mode'), '更新弹窗不得触碰编辑/预览渲染层');
 
-console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量 + v0.1.9 表格进阶 + v0.1.10 更新)`);
+// ==================== §v0.1.11 W4 docx 互操作 ====================
+const docxDialogSrcV111 = readFileSync(fileURLToPath(new URL('../src/components/DocxReportDialog.tsx', import.meta.url)), 'utf8');
+const drHtml = renderToStaticMarkup(React.createElement(DocxReportDialog, {
+  report: { direction: 'docx->model', totalBlocks: 10, converted: 8, degraded: 1, dropped: 1, issues: [{ severity: 'warn', kind: 'embedded-object', where: '第 2 段', message: '文本框已降级为占位文本' }] },
+  fileName: '样例',
+  onClose: noop,
+}));
+ok(drHtml.includes('aria-label="转换报告"') && drHtml.includes('aria-label="转换统计"') && drHtml.includes('aria-label="转换问题列表"'), '转换报告对话框应有可访问标签');
+for (const s of ['总块数 10', '已转换 8', '已降级 1', '已丢弃 1', 'embedded-object']) ok(drHtml.includes(s), `转换报告缺内容：${s}`);
+ok(drHtml.includes('aria-label="关闭报告"'), '转换报告应有关闭按钮');
+// bridge 与入口
+ok(bridgeSrcV111.includes('pickDocxDocument') && bridgeSrcV111.includes('docxImport') && bridgeSrcV111.includes('docxExport'), 'bridge 应有 docx 三方法');
+ok(backstageSrcV111.includes('打开 Word 文档（.docx）'), 'Backstage 打开视图应有 docx 入口');
+ok(backstageSrcV111.includes("key: 'exportDocx'"), 'Backstage 应有导出 Word(.docx) 项');
+ok(editorSrcV18.includes("'exportdocx'") && editorSrcV18.includes('onExportDocx'), 'EditorPage 应接线 docx 导出快捷事件');
+ok(editorSrcV18.includes('hasHeaderFooter'), 'docx 导出应带页眉页脚标记');
+ok(appSrcV111.includes('建议另存为 .typz 以保留完整编辑状态'), '导入后应提示另存为 .typz');
+
+console.log(`verify-dom: ${passed} assertions PASS (Ribbon 七页签/样式库/页眉页脚/文本框/页面设置/目录/交叉引用 + 侧栏审阅/诊断 + v0.1.8 互斥预览/光标页/布局度量 CSS 变量 + v0.1.9 表格进阶 + v0.1.10 更新 + v0.1.11 docx)`);

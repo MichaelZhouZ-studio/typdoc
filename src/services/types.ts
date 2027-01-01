@@ -248,6 +248,47 @@ export interface TypDocBridge {
   updaterCheckSource(endpoint: string, mirrorPrefix: string | null, timeoutSecs: number): Promise<UpdaterCheckResult>;
   /** v0.1.10 应用内更新：下载并安装已检查到的更新（下载/验签失败抛错，前端换源重试）。 */
   updaterInstall(): Promise<void>;
+  /** v0.1.11 W4：打开 .docx 选择对话框；取消返回 null。 */
+  pickDocxDocument(): Promise<string | null>;
+  /** v0.1.11 W4：导入 .docx → 模型 JSON + 转换报告。 */
+  docxImport(docxPath: string): Promise<DocxImportResult>;
+  /** v0.1.11 W4：导出模型 JSON → .docx + 转换报告。 */
+  docxExport(targetPath: string, model: unknown, assetsDir: string | null, pageSetup: DocxPageSetup | null): Promise<DocxExportResult>;
+}
+
+/** v0.1.11 W4：docx 转换报告（Rust ConversionReport）。 */
+export interface ConversionReport {
+  direction: string;
+  totalBlocks: number;
+  converted: number;
+  degraded: number;
+  dropped: number;
+  issues: { severity: string; kind: string; where: string; message: string }[];
+}
+
+export interface DocxImportResult {
+  docName: string;
+  model: unknown;
+  assetsDir: string | null;
+  pageSetup: { paperId: string; widthCm: number; heightCm: number; margin: Record<string, number> } | null;
+  report: ConversionReport;
+}
+
+export interface DocxExportResult {
+  path: string;
+  bytes: number;
+  report: ConversionReport;
+}
+
+/** v0.1.11 W4：导出时的页面设置（cm）与页眉页脚存在标记。 */
+export interface DocxPageSetup {
+  widthCm?: number;
+  heightCm?: number;
+  marginTopCm?: number;
+  marginBottomCm?: number;
+  marginLeftCm?: number;
+  marginRightCm?: number;
+  hasHeaderFooter?: boolean;
 }
 
 /** 单源更新检查结果（对应 Rust `typdoc_updater_check_source`）。 */

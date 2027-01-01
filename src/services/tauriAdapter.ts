@@ -12,6 +12,8 @@ import type {
   SnapshotInfo,
   TypDocBridge,
   UpdaterCheckResult,
+  DocxImportResult,
+  DocxExportResult,
 } from './types';
 
 /** 对接 src-tauri/src/commands/ 中注册的原生命令。 */
@@ -78,5 +80,9 @@ export function createTauriAdapter(): TypDocBridge {
         timeoutSecs,
       }),
     updaterInstall: () => invoke<void>('typdoc_updater_install'),
+    pickDocxDocument: () => invoke<string | null>('pick_docx_document'),
+    docxImport: (docxPath) => invoke<DocxImportResult>('docx_import', { docxPath }),
+    docxExport: (targetPath, model, assetsDir, pageSetup) =>
+      invoke<DocxExportResult>('docx_export', { targetPath, model, assetsDir, pageSetup }),
   };
 }

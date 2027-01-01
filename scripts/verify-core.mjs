@@ -1614,3 +1614,67 @@ assert.equal(upd.RELEASES_MANUAL_URL, 'https://github.com/MichaelZhouZ-studio/ty
 
 console.log('verify-core: 34/34 PASS (v0.1.9 33/33 全保留 + v0.1.10 更新编排离线断言)');
 
+// ==================== §35 v0.1.11 W4：docx 互操作 ====================
+const docxRustSrc = readDoc('../src-tauri/src/commands/docx.rs');
+const libRustSrc35 = readDoc('../src-tauri/src/lib.rs');
+
+// 35.1 导入模型形态兼容既有序列化链（P1-4.3：导入模型须进 serialize/parse 链）
+const importedModel35 = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '年度总结报告' }] },
+    { type: 'paragraph', attrs: { textAlign: 'center' }, content: [
+      { type: 'text', text: '加粗', marks: [{ type: 'bold' }] },
+      { type: 'text', text: '斜体', marks: [{ type: 'italic' }] },
+      { type: 'text', text: '普通中文内容，标点（括号）测试。' },
+    ] },
+    { type: 'bulletList', content: [
+      { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: '第一项' }] },
+        { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: '嵌套项' }] }] }] }] },
+    ] },
+    { type: 'orderedList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: '有序甲' }] }] }] },
+    { type: 'table', content: [
+      { type: 'tableRow', attrs: {}, content: [
+        { type: 'tableHeader', attrs: { colwidth: [200, 200] }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '列一' }] }] },
+        { type: 'tableHeader', attrs: { colwidth: [200, 200] }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '列二' }] }] },
+      ] },
+      { type: 'tableRow', attrs: {}, content: [
+        { type: 'tableCell', attrs: { colspan: 2, colwidth: [200, 200], verticalAlign: 'middle' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '跨列合并格' }] }] },
+        { type: 'tableCell', attrs: {}, content: [{ type: 'paragraph', content: [] }] },
+      ] },
+    ] },
+    { type: 'image', attrs: { relPath: 'assets/media/image1.png', caption: '图 1 示例' } },
+    { type: 'paragraph', content: [{ type: 'typstFootnote', attrs: { text: '这是脚注内容' } }, { type: 'text', text: '带脚注正文' }] },
+    { type: 'pageBreak' },
+  ],
+};
+const s1_35 = model.serializeModelToTypst([], importedModel35);
+const parsed35 = model.parseTypstToModel(s1_35);
+const s2_35 = model.serializeModelToTypst(parsed35.preamble, parsed35.doc);
+assert.equal(s2_35, s1_35, '导入形态模型过序列化/反解析幂等链');
+assert.ok(s1_35.includes('= 年度总结报告'), '标题序列化');
+assert.ok(s1_35.includes('#strong[加粗]') && s1_35.includes('#emph[斜体]'), 'marks 序列化');
+assert.ok(s1_35.includes('table.header') || s1_35.includes('#table('), '表格序列化');
+assert.ok(s1_35.includes('image("assets/media/image1.png"') && s1_35.includes('caption: [图 1 示例]'), '图片与题注序列化');
+assert.ok(s1_35.includes('#footnote[这是脚注内容]'), '脚注序列化');
+
+// 35.2 Rust 侧安全限制与命令注册
+assert.ok(docxRustSrc.includes('MAX_ENTRIES: usize = 4096'), 'zip 条目数上限');
+assert.ok(docxRustSrc.includes('MAX_TOTAL_UNCOMPRESSED'), 'zip 解压总量上限');
+assert.ok(docxRustSrc.includes('enclosed_name()'), '路径穿越防护（enclosed_name）');
+assert.ok(docxRustSrc.includes('疑似 zip 炸弹'), 'zip 炸弹明确拒绝');
+assert.ok(docxRustSrc.includes('不是有效的 .docx：缺少 word/document.xml'), '损坏文件明确错误');
+for (const cmd of ['docx_import', 'docx_export', 'pick_docx_document']) {
+  assert.ok(libRustSrc35.includes(`commands::docx::${cmd}`), `lib.rs 注册 ${cmd}`);
+}
+// 35.3 Rust 离线测试覆盖三类样例（导入/导出/往返/安全）
+for (const t of ['import_sample1_headings_and_marks', 'import_sample2_lists_tables_images', 'import_sample3_degrades_and_footnotes', 'import_rejects_bomb_traversal_and_corrupt', 'export_minimal_package_and_chinese_roundtrip', 'export_image_with_assets_dir']) {
+  assert.ok(docxRustSrc.includes(`fn ${t}()`), `Rust 测试存在：${t}`);
+}
+// 35.4 降级纪律：不静默丢
+assert.ok(docxRustSrc.includes('embedded-object') && docxRustSrc.includes('已降级为占位文本'), '嵌入对象降级占位+报告');
+assert.ok(docxRustSrc.includes('ConversionReport'), '转换报告结构');
+assert.ok(docxRustSrc.includes('"model->docx"') && docxRustSrc.includes('"docx->model"'), '双向报告方向');
+
+console.log('verify-core: 35/35 PASS (v0.1.10 34/34 全保留 + v0.1.11 docx 互操作断言)');
+

@@ -16,9 +16,11 @@ import { EditorPage } from './pages/EditorPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StartPage } from './pages/StartPage';
 import type { RecentTab } from './components/RecentFilesList';
-import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from './services/defaults';
+import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY, buildDefaultPreambleLines } from './services/defaults';
 import { sanitizeDefaultFont } from './services/fonts';
 import { bridge } from './services';
+import { serializeModelToTypst, applyPageSetupToPreamble, type DocNode } from './editor/typstModel';
+import { DocxReportDialog } from './components/DocxReportDialog';
 import type {
   DocumentFile,
   DraftInfo,
@@ -27,6 +29,8 @@ import type {
   Settings,
   ShortcutItem,
   SidecarData,
+  ConversionReport,
+  DocxPageSetup,
 } from './services';
 import { ThemeProvider } from './theme/ThemeProvider';
 import type { ThemeMode } from './theme/themes';
@@ -374,6 +378,74 @@ export default function App() {
     [activeDoc, notify, settings.openPdfAfterExport],
   );
 
+  // ---------------- v0.1.11 W4：docx 互操作 ----------------
+  const [docxReport, setDocxReport] = useState<{ report: ConversionReport; fileName: string } | null>(null);
+
+  // 打开 .docx：选择 → 导入 → 组装内容（默认 preamble + 模型序列化 + 页面设置）→ 进入编辑页
+  const handlePickDocx = useCallback(async () => {
+    try {
+      const picked = await bridge.pickDocxDocument();
+      if (!picked) return;
+      const result = await bridge.docxImport(picked);
+      const model = result.model as DocNode;
+      const preambleLines = buildDefaultPreambleLines(result.docName, settings);
+      let source = serializeModelToTypst(preambleLines, model);
+      if (result.pageSetup) {
+        const ps = result.pageSetup;
+        const margin = ps.margin ?? {};
+        source = applyPageSetupToPreamble(source.split('\n'), {
+          paper: 'custom',
+          customWidthCm: ps.widthCm,
+          customHeightCm: ps.heightCm,
+          orientation: 'portrait',
+          marginTopCm: Number(margin.top ?? 2.54),
+          marginBottomCm: Number(margin.bottom ?? 2.54),
+          marginLeftCm: Number(margin.left ?? 3.17),
+          marginRightCm: Number(margin.right ?? 3.17),
+          gutterCm: 0,
+          gutterPosition: 'left',
+          columns: 1,
+          sectionStart: 'new-page',
+          cancelEndnotes: false,
+        } as never).join('\n');
+      }
+      const doc: DocumentFile = {
+        name: `${result.docName}.typz`,
+        path: '',
+        format: 'typ',
+        content: source,
+        modifiedAt: new Date().toISOString(),
+        sidecar: null,
+        assetsDir: result.assetsDir,
+        isDraft: false,
+      };
+      enterDoc(doc);
+      notify(`已从 .docx 导入「${result.docName}」：建议另存为 .typz 以保留完整编辑状态`);
+      setDocxReport({ report: result.report, fileName: result.docName });
+    } catch (error) {
+      notify(`导入 .docx 失败：${String(error)}`);
+    }
+  }, [enterDoc, notify, settings]);
+
+  // 导出 .docx：由 EditorPage 通过快捷事件触发（模型/页面设置在编辑器侧）
+  const handleExportDocx = useCallback(
+    async (model: unknown, assetsDir: string | null, pageSetup: DocxPageSetup | null): Promise<ConversionReport | null> => {
+      if (!activeDoc) return null;
+      try {
+        const stem = activeDoc.name.replace(/\.(typz|typ|docx)$/i, '') || '文档';
+        const target = await bridge.pickSavePath(`${stem}.docx`, 'docx');
+        if (!target) return null;
+        const result = await bridge.docxExport(target, model, assetsDir, pageSetup);
+        notify(`Word 文档已导出：${result.path}（${result.bytes} 字节）`);
+        return result.report;
+      } catch (error) {
+        notify(`导出 .docx 失败：${String(error)}`);
+        return null;
+      }
+    },
+    [activeDoc, notify],
+  );
+
   const handlePromptChoice = useCallback(
     async (choice: 'save' | 'discard') => {
       const action = savePrompt;
@@ -538,6 +610,8 @@ export default function App() {
               onNewBlank={() => void handleNewBlank()}
               onOpenPath={(path) => void handleOpenFromRecent(path)}
               onPickFile={() => void handlePickFile()}
+              onPickDocx={() => void handlePickDocx()}
+              onExportDocx={() => quickEvent('exportdocx')}
               onSave={() => {
                 if (activeDoc) quickEvent('save');
                 else notify('当前没有打开的文档');
@@ -603,6 +677,7 @@ export default function App() {
                 onSave={handleSave}
                 onSaveAs={handleSaveAs}
                 onExportPdf={handleExportPdf}
+                onExportDocx={handleExportDocx}
                 onBack={() => void handleBack()}
                 onNewBlank={() => void handleNewBlank()}
                 onOpen={() => void handlePickFile()}
@@ -684,6 +759,7 @@ export default function App() {
           onClose={() => setDraftsOpen(false)}
         />
       )}
+      {docxReport && <DocxReportDialog report={docxReport.report} fileName={docxReport.fileName} onClose={() => setDocxReport(null)} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </ThemeProvider>
   );
